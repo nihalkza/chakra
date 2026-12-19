@@ -1,0 +1,1356 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>CHAKRA.IO — Territory Capture Arena</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; -webkit-user-select: none; }
+    html, body {
+      width: 100%; height: 100%; overflow: hidden;
+      background: #e2e6ee; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      touch-action: none;
+    }
+    #game { display: block; width: 100%; height: 100%; }
+    .hidden { display: none !important; }
+
+    #hud { position: fixed; inset: 0; pointer-events: none; z-index: 10; }
+    #minimap {
+      position: absolute; top: 14px; left: 14px;
+      width: 116px; height: 116px; border-radius: 50%;
+      background: rgba(255,255,255,0.9); border: 3px solid #cbd5e1;
+      box-shadow: 0 8px 24px rgba(15,23,42,0.12);
+    }
+    #leaderboard {
+      position: absolute; top: 14px; right: 14px; width: 195px;
+      background: rgba(255,255,255,0.9); backdrop-filter: blur(8px);
+      border-radius: 14px; padding: 10px 12px;
+      box-shadow: 0 8px 24px rgba(15,23,42,0.12); color: #1e293b;
+    }
+    #leaderboard h3 { font-size: 10px; letter-spacing: 0.08em; color: #64748b; margin-bottom: 6px; }
+    #lb-list { list-style: none; display: flex; flex-direction: column; gap: 4px; }
+    .lb-row { display: flex; justify-content: space-between; font-size: 12px; font-weight: 700; }
+    .lb-name { display: flex; align-items: center; gap: 6px; max-width: 125px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .lb-dot { width: 9px; height: 9px; border-radius: 50%; flex-shrink: 0; }
+
+    #progress-wrap {
+      position: absolute; bottom: 18px; left: 50%; transform: translateX(-50%);
+      width: 280px; max-width: 82vw; height: 24px;
+      background: rgba(255,255,255,0.92); border-radius: 999px; padding: 4px;
+      box-shadow: 0 8px 24px rgba(15,23,42,0.12);
+    }
+    #progress-bar {
+      height: 100%; width: 0%; border-radius: 999px;
+      background: linear-gradient(90deg, #3b82f6, #06b6d4);
+      transition: width 0.15s ease;
+    }
+    #progress-text {
+      position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+      font-size: 11px; font-weight: 800; color: #0f172a;
+    }
+
+    #joy-base {
+      position: fixed; width: 108px; height: 108px; margin: -54px 0 0 -54px;
+      border-radius: 50%; border: 2px solid rgba(59, 130, 246, 0.45);
+      background: rgba(59, 130, 246, 0.08); pointer-events: none; z-index: 15;
+    }
+    #joy-knob {
+      position: absolute; left: 50%; top: 50%; width: 42px; height: 42px; margin: -21px 0 0 -21px;
+      border-radius: 50%; background: rgba(59, 130, 246, 0.8);
+      box-shadow: 0 4px 12px rgba(59, 130, 246, 0.45);
+    }
+
+    .overlay {
+      position: fixed; inset: 0; z-index: 20;
+      background: rgba(244, 245, 247, 0.45); backdrop-filter: blur(4px);
+      display: flex; align-items: center; justify-content: center; padding: 16px;
+    }
+    .card {
+      width: 100%; max-width: 370px; background: #ffffff; color: #0f172a;
+      border-radius: 22px; padding: 26px; text-align: center;
+      box-shadow: 0 20px 50px rgba(15,23,42,0.18);
+    }
+    .card h1 { font-size: 36px; font-weight: 900; margin-bottom: 4px; letter-spacing: -0.02em; }
+    .card h1 span { color: #3b82f6; }
+    .sub { font-size: 13px; color: #64748b; margin-bottom: 18px; }
+    .field { text-align: left; margin-bottom: 14px; }
+    .field label { display: block; font-size: 11px; font-weight: 800; color: #64748b; margin-bottom: 6px; }
+    .field input {
+      width: 100%; padding: 11px 12px; border-radius: 10px;
+      border: 2px solid #e2e8f0; font-size: 15px; font-weight: 700; outline: none;
+    }
+    .field input:focus { border-color: #3b82f6; }
+    .colors { display: flex; justify-content: space-between; gap: 6px; }
+    .swatch { width: 34px; height: 34px; border-radius: 50%; border: 3px solid transparent; cursor: pointer; transition: transform 0.12s; }
+    .swatch.active { border-color: #0f172a; transform: scale(1.14); }
+    .btn {
+      width: 100%; padding: 14px; border: none; border-radius: 14px;
+      background: #3b82f6; color: #fff; font-size: 16px; font-weight: 900;
+      cursor: pointer; margin-top: 8px; box-shadow: 0 6px 0 #1d4ed8;
+      transition: transform 0.1s, box-shadow 0.1s;
+    }
+    .btn:active { transform: translateY(3px); box-shadow: 0 3px 0 #1d4ed8; }
+    .btn-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 8px; }
+    .btn-online { background: #10b981; box-shadow: 0 6px 0 #047857; }
+    .btn-online:active { box-shadow: 0 3px 0 #047857; }
+    .stats { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 16px 0; }
+    .stat { background: #f1f5f9; border-radius: 12px; padding: 12px; }
+    .stat small { display: block; font-size: 10px; font-weight: 800; color: #64748b; }
+    .stat strong { font-size: 22px; color: #3b82f6; }
+
+    #win-confetti {
+      position: fixed; inset: 0; pointer-events: none; z-index: 25; overflow: hidden;
+    }
+    .ribbon {
+      position: absolute; top: -30px; width: 9px; height: 28px; border-radius: 4px;
+      animation: ribbonFall linear infinite;
+      box-shadow: 0 0 8px rgba(255,255,255,0.4);
+    }
+    @keyframes ribbonFall {
+      0% { transform: translateY(-30px) rotate(0deg) scaleX(1); opacity: 1; }
+      50% { transform: translateY(50vh) rotate(220deg) scaleX(-1); opacity: 1; }
+      100% { transform: translateY(105vh) rotate(440deg) scaleX(1); opacity: 0.75; }
+    }
+    .win-player-badge {
+      display: inline-block; padding: 8px 18px; margin: 6px 0 10px;
+      border-radius: 999px; font-size: 20px; font-weight: 900; color: #fff;
+      background: linear-gradient(135deg, #f59e0b, #ec4899, #3b82f6);
+      box-shadow: 0 8px 24px rgba(236, 72, 153, 0.35);
+      animation: winBounce 1.1s ease-in-out infinite alternate;
+    }
+    @keyframes winBounce {
+      0% { transform: translateY(0) scale(1); }
+      100% { transform: translateY(-6px) scale(1.06); }
+    }
+    /* Splash Screen */
+    #splash-screen {
+      position: fixed; inset: 0; z-index: 100;
+      background: radial-gradient(circle at center, #1e293b 0%, #0f172a 100%);
+      display: flex; flex-direction: column; align-items: center; justify-content: center;
+      color: #fff; transition: opacity 0.5s ease;
+    }
+    #splash-screen.fade-out { opacity: 0; pointer-events: none; }
+    .splash-logo {
+      font-size: 46px; font-weight: 900; letter-spacing: 0.03em;
+      animation: logoPop 0.7s ease forwards;
+    }
+    .splash-logo span { color: #38bdf8; }
+    .splash-tag { font-size: 13px; color: #94a3b8; margin-top: 6px; font-weight: 600; }
+    .splash-bar-wrap {
+      width: 210px; height: 6px; background: rgba(255,255,255,0.12);
+      border-radius: 999px; overflow: hidden; margin-top: 22px;
+    }
+    .splash-bar {
+      width: 0%; height: 100%; border-radius: 999px;
+      background: linear-gradient(90deg, #38bdf8, #ec4899, #facc15);
+      animation: splashLoad 1.15s ease forwards;
+    }
+    @keyframes logoPop { from { transform: scale(0.85); opacity: 0; } to { transform: scale(1); opacity: 1; } }
+    @keyframes splashLoad { to { width: 100%; } }
+
+    /* Full-screen Mobile-First Win / Game Over */
+    .overlay.fullscreen-overlay { padding: 0; background: rgba(15, 23, 42, 0.25); }
+    .card.fullscreen-win {
+      width: 100vw; height: 100dvh; max-width: none; border-radius: 0;
+      display: flex; flex-direction: column; align-items: center; justify-content: center;
+      background: rgba(255, 255, 255, 0.86); backdrop-filter: blur(8px);
+      padding: 28px 22px;
+    }
+    .card.fullscreen-win .stats { width: 100%; max-width: 360px; }
+    .card.fullscreen-win .btn { max-width: 360px; padding: 16px; font-size: 17px; }
+    .trophy-anim {
+      font-size: 62px; margin-bottom: 6px;
+      animation: trophyFloat 1.2s ease-in-out infinite alternate;
+      filter: drop-shadow(0 8px 16px rgba(245, 158, 11, 0.4));
+    }
+    @keyframes trophyFloat { from { transform: translateY(0) scale(1); } to { transform: translateY(-10px) scale(1.08); } }
+    .fw-burst { display: none; }
+    .win-quote {
+      font-size: 13px; font-style: italic; font-weight: 700; color: #475569;
+      background: #f8fafc; border-left: 4px solid #f59e0b;
+      padding: 8px 12px; border-radius: 8px; margin-bottom: 12px;
+    }
+  </style>
+</head>
+<body>
+  <!-- Splash Screen -->
+  <div id="splash-screen">
+    <div class="splash-logo">CHAKRA<span>.IO</span></div>
+    <div class="splash-tag">चक्रव्यूह जीत का • Territory Capture</div>
+    <div class="splash-bar-wrap"><div class="splash-bar"></div></div>
+  </div>
+
+  <canvas id="game"></canvas>
+
+  <div id="hud" class="hidden">
+    <canvas id="minimap" width="116" height="116"></canvas>
+    <div id="leaderboard">
+      <h3>LEADERBOARD</h3>
+      <ul id="lb-list"></ul>
+    </div>
+    <div id="progress-wrap">
+      <div id="progress-bar"></div>
+      <div id="progress-text">0.0%</div>
+    </div>
+    <div id="joy-base" class="hidden"><div id="joy-knob"></div></div>
+  </div>
+
+  <div id="start-menu" class="overlay">
+    <div class="card">
+      <h1>CHAKRA<span>.IO</span></h1>
+      <p class="sub">चक्रव्यूह जीत का • Smooth 360° Arena</p>
+      <div class="field">
+        <label>NICKNAME</label>
+        <input id="name-input" type="text" maxlength="14" value="Player" />
+      </div>
+      <div class="field">
+        <label>COLOR</label>
+        <div id="color-picker" class="colors"></div>
+      </div>
+      <div class="btn-row">
+        <button id="play-btn" class="btn">OFFLINE</button>
+        <button id="online-btn" class="btn btn-online">ONLINE</button>
+      </div>
+    </div>
+  </div>
+
+  <canvas id="win-fx-canvas" class="hidden" style="position:fixed;inset:0;z-index:30;pointer-events:none;"></canvas>
+
+  <div id="gameover-menu" class="overlay hidden">
+    <div id="go-card" class="card">
+      <div id="win-trophy" class="trophy-anim hidden">🏆</div>
+      <h1 id="go-title">GAME OVER</h1>
+      <div id="win-player-badge" class="win-player-badge hidden"></div>
+      <p id="go-reason" class="sub">Eliminated!</p>
+      <p id="win-quote" class="win-quote hidden"></p>
+      <div class="stats">
+        <div class="stat"><small>CAPTURED</small><strong id="go-pct">0%</strong></div>
+        <div class="stat"><small>KILLS</small><strong id="go-kills">0</strong></div>
+      </div>
+      <button id="again-btn" class="btn">PLAY AGAIN</button>
+    </div>
+  </div>
+
+  <script src="https://unpkg.com/colyseus.js@^0.15.0/dist/colyseus.js"></script>
+  <script>
+    const ARENA_R = 1600;
+    const GRID_N = 200;
+    const STEP = (ARENA_R * 2) / GRID_N;
+    const SPEED = 225;
+    const TURN_SPEED = 12.0;
+    const CUBE_SIZE = 28;
+
+    const PALETTE = [
+      { fill: '#3b82f6', dark: '#1d4ed8' },
+      { fill: '#ec4899', dark: '#be185d' },
+      { fill: '#10b981', dark: '#047857' },
+      { fill: '#f59e0b', dark: '#b45309' },
+      { fill: '#8b5cf6', dark: '#6d28d9' },
+      { fill: '#ef4444', dark: '#b91c1c' },
+      { fill: '#06b6d4', dark: '#0e7490' },
+      { fill: '#84cc16', dark: '#4d7c0f' }
+    ];
+    const BOT_NAMES = ['Aarav_99', 'RohanOP', 'Priya_X', 'KabirGaming', 'Ananya_07', 'VikramPro', 'NehaLive'];
+
+    const canvas = document.getElementById('game');
+    const ctx = canvas.getContext('2d');
+    const mm = document.getElementById('minimap');
+    const mmCtx = mm.getContext('2d');
+
+    const hud = document.getElementById('hud');
+    const startMenu = document.getElementById('start-menu');
+    const goMenu = document.getElementById('gameover-menu');
+    const nameInput = document.getElementById('name-input');
+    const colorPicker = document.getElementById('color-picker');
+    const playBtn = document.getElementById('play-btn');
+    const onlineBtn = document.getElementById('online-btn');
+    const againBtn = document.getElementById('again-btn');
+    const lbList = document.getElementById('lb-list');
+    const progBar = document.getElementById('progress-bar');
+    const progText = document.getElementById('progress-text');
+    const goTitle = document.getElementById('go-title');
+    const goReason = document.getElementById('go-reason');
+    const goPct = document.getElementById('go-pct');
+    const goKills = document.getElementById('go-kills');
+    const goCard = document.getElementById('go-card');
+    const winTrophy = document.getElementById('win-trophy');
+    const winFxCanvas = document.getElementById('win-fx-canvas');
+    const winFxCtx = winFxCanvas.getContext('2d');
+    const winBadge = document.getElementById('win-player-badge');
+    const winQuote = document.getElementById('win-quote');
+
+    const splashEl = document.getElementById('splash-screen');
+    setTimeout(() => {
+      if (splashEl) {
+        splashEl.classList.add('fade-out');
+        setTimeout(() => splashEl.remove(), 500);
+      }
+    }, 1250);
+    const joyBase = document.getElementById('joy-base');
+    const joyKnob = document.getElementById('joy-knob');
+
+    let selectedPal = PALETTE[0];
+    PALETTE.forEach((p, i) => {
+      const b = document.createElement('button');
+      b.className = 'swatch' + (i === 0 ? ' active' : '');
+      b.style.background = p.fill;
+      b.onclick = () => {
+        selectedPal = p;
+        document.querySelectorAll('.swatch').forEach(s => s.classList.remove('active'));
+        b.classList.add('active');
+      };
+      colorPicker.appendChild(b);
+    });
+
+    function resize() {
+      canvas.width = window.innerWidth;
+      canvas.height = window.innerHeight;
+      winFxCanvas.width = window.innerWidth;
+      winFxCanvas.height = window.innerHeight;
+    }
+    window.addEventListener('resize', resize);
+    resize();
+
+    // Offscreen Vector Territory Canvas for 100% smooth perfect-curve rendering
+    const TER_SIZE = 1600;
+    const TER_SCALE = TER_SIZE / (ARENA_R * 2);
+    const terCanvas = document.createElement('canvas');
+    terCanvas.width = TER_SIZE;
+    terCanvas.height = TER_SIZE;
+    const terCtx = terCanvas.getContext('2d');
+    let allShapes = [];
+
+    function drawShapeOnTer(s) {
+      const p = players.find(pl => pl.id === s.ownerId);
+      const fillCol = s.pal ? s.pal.fill : (p ? p.pal.fill : '#3b82f6');
+      terCtx.save();
+      terCtx.scale(TER_SCALE, TER_SCALE);
+      terCtx.translate(ARENA_R, ARENA_R);
+      terCtx.fillStyle = fillCol;
+      terCtx.strokeStyle = fillCol;
+      terCtx.lineWidth = 24;
+      terCtx.lineCap = 'round';
+      terCtx.lineJoin = 'round';
+      terCtx.beginPath();
+      if (s.type === 'circle') {
+        terCtx.arc(s.x, s.y, s.r, 0, Math.PI * 2);
+        terCtx.fill();
+      } else if (s.type === 'cells' && s.list) {
+        const r = STEP * 0.75;
+        for (const i of s.list) {
+          const gx = i % GRID_N, gy = (i - gx) / GRID_N;
+          const cx = -ARENA_R + (gx + 0.5) * STEP;
+          const cy = -ARENA_R + (gy + 0.5) * STEP;
+          terCtx.moveTo(cx + r, cy);
+          terCtx.arc(cx, cy, r, 0, Math.PI * 2);
+        }
+        terCtx.fill();
+      } else if (s.pts && s.pts.length >= 2) {
+        terCtx.moveTo(s.pts[0].x, s.pts[0].y);
+        for (let i = 1; i < s.pts.length - 1; i++) {
+          const mx = (s.pts[i].x + s.pts[i + 1].x) * 0.5;
+          const my = (s.pts[i].y + s.pts[i + 1].y) * 0.5;
+          terCtx.quadraticCurveTo(s.pts[i].x, s.pts[i].y, mx, my);
+        }
+        const last = s.pts[s.pts.length - 1];
+        terCtx.lineTo(last.x, last.y);
+        terCtx.stroke();
+      }
+      terCtx.restore();
+    }
+
+    function rebuildTerCanvas() {
+      terCtx.clearRect(0, 0, TER_SIZE, TER_SIZE);
+      for (const s of allShapes) {
+        if (s.ownerId > 0) drawShapeOnTer(s);
+      }
+    }
+
+    // Territory Grid for fast O(1) ownership & % math
+    const cells = new Int16Array(GRID_N * GRID_N);
+    const validMask = new Uint8Array(GRID_N * GRID_N);
+    let totalValid = 0;
+    for (let gy = 0; gy < GRID_N; gy++) {
+      const wy = -ARENA_R + (gy + 0.5) * STEP;
+      for (let gx = 0; gx < GRID_N; gx++) {
+        const wx = -ARENA_R + (gx + 0.5) * STEP;
+        if (wx * wx + wy * wy <= ARENA_R * ARENA_R) {
+          validMask[gy * GRID_N + gx] = 1;
+          totalValid++;
+        }
+      }
+    }
+
+    function worldToGrid(x, y) {
+      return {
+        gx: Math.max(0, Math.min(GRID_N - 1, Math.floor((x + ARENA_R) / STEP))),
+        gy: Math.max(0, Math.min(GRID_N - 1, Math.floor((y + ARENA_R) / STEP)))
+      };
+    }
+
+    function getOwner(x, y) {
+      const { gx, gy } = worldToGrid(x, y);
+      return cells[gy * GRID_N + gx];
+    }
+
+    function fillCircle(cx, cy, r, id) {
+      const rSq = r * r;
+      const minG = worldToGrid(cx - r, cy - r);
+      const maxG = worldToGrid(cx + r, cy + r);
+      for (let gy = minG.gy; gy <= maxG.gy; gy++) {
+        const wy = -ARENA_R + (gy + 0.5) * STEP;
+        for (let gx = minG.gx; gx <= maxG.gx; gx++) {
+          const wx = -ARENA_R + (gx + 0.5) * STEP;
+          const idx = gy * GRID_N + gx;
+          if (validMask[idx] && (wx - cx) ** 2 + (wy - cy) ** 2 <= rSq) {
+            cells[idx] = id;
+          }
+        }
+      }
+    }
+
+    function captureLoop(p, customPts = null, fromRemote = false) {
+      const pts = customPts || [p.lastHome || p.trail[0] || { x: p.x, y: p.y }, ...p.trail, { x: p.x, y: p.y }];
+      const shape = { ownerId: p.id, pal: p.pal, type: 'poly', pts: pts.map(pt => ({ x: Math.round(pt.x), y: Math.round(pt.y) })) };
+      allShapes.push(shape);
+      drawShapeOnTer(shape);
+      if (isOnline && !fromRemote && p === human && colyseusRoom) {
+        colyseusRoom.send('shape', shape);
+      }
+
+      const capturedList = [];
+      const claimCell = (idx) => {
+        if (validMask[idx] && cells[idx] !== p.id) {
+          cells[idx] = p.id;
+          capturedList.push(idx);
+        }
+      };
+
+      let prevGx = null, prevGy = null;
+      for (let i = 0; i < pts.length - 1; i++) {
+        const a = pts[i], b = pts[i + 1];
+        const dist = Math.hypot(b.x - a.x, b.y - a.y);
+        const steps = Math.max(1, Math.ceil(dist / (STEP * 0.35)));
+        for (let s = 0; s <= steps; s++) {
+          const t = s / steps;
+          const { gx, gy } = worldToGrid(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t);
+          claimCell(gy * GRID_N + gx);
+          // Seal only diagonal steps (4-connected) without inflating by 3x3
+          if (prevGx !== null && prevGx !== gx && prevGy !== gy) {
+            claimCell(gy * GRID_N + prevGx);
+          }
+          // Seal entry/exit anchors with 4-neighbors so BFS never leaks at territory boundary
+          if (i === 0 || i === pts.length - 2) {
+            for (const [ox, oy] of [[1,0],[-1,0],[0,1],[0,-1]]) {
+              const nx = gx + ox, ny = gy + oy;
+              if (nx >= 0 && ny >= 0 && nx < GRID_N && ny < GRID_N) {
+                claimCell(ny * GRID_N + nx);
+              }
+            }
+          }
+          prevGx = gx;
+          prevGy = gy;
+        }
+      }
+
+      // BFS flood fill from outside
+      const visited = new Uint8Array(GRID_N * GRID_N);
+      const queue = new Int32Array(GRID_N * GRID_N);
+      let head = 0, tail = 0;
+      for (let i = 0; i < GRID_N; i++) {
+        for (const idx of [i, (GRID_N - 1) * GRID_N + i, i * GRID_N, i * GRID_N + GRID_N - 1]) {
+          if (!visited[idx] && cells[idx] !== p.id) { visited[idx] = 1; queue[tail++] = idx; }
+        }
+      }
+      while (head < tail) {
+        const idx = queue[head++];
+        const gx = idx % GRID_N, gy = (idx - gx) / GRID_N;
+        if (gx > 0 && !visited[idx - 1] && cells[idx - 1] !== p.id) { visited[idx - 1] = 1; queue[tail++] = idx - 1; }
+        if (gx < GRID_N - 1 && !visited[idx + 1] && cells[idx + 1] !== p.id) { visited[idx + 1] = 1; queue[tail++] = idx + 1; }
+        if (gy > 0 && !visited[idx - GRID_N] && cells[idx - GRID_N] !== p.id) { visited[idx - GRID_N] = 1; queue[tail++] = idx - GRID_N; }
+        if (gy < GRID_N - 1 && !visited[idx + GRID_N] && cells[idx + GRID_N] !== p.id) { visited[idx + GRID_N] = 1; queue[tail++] = idx + GRID_N; }
+      }
+      for (let i = 0; i < cells.length; i++) {
+        if (!visited[i] && validMask[i]) {
+          claimCell(i);
+        }
+      }
+      if (capturedList.length > 0) {
+        const cellShape = { ownerId: p.id, pal: p.pal, type: 'cells', list: capturedList };
+        allShapes.push(cellShape);
+        drawShapeOnTer(cellShape);
+      }
+      // Re-stroke exact smooth vector boundary on top
+      drawShapeOnTer(shape);
+      p.trail = [];
+      players.forEach(pl => pl.polyDirty = true);
+    }
+
+    function extractPolygons(id) {
+      const segs = [];
+      const has = (gx, gy) => (gx >= 0 && gy >= 0 && gx < GRID_N && gy < GRID_N && cells[gy * GRID_N + gx] === id) ? 1 : 0;
+      // Iterate -1 .. GRID_N - 1 (1-cell zero-padded border) so contours touching the rim always close cleanly
+      for (let gy = -1; gy < GRID_N; gy++) {
+        for (let gx = -1; gx < GRID_N; gx++) {
+          const st = (has(gx, gy) << 3) | (has(gx + 1, gy) << 2) | (has(gx + 1, gy + 1) << 1) | has(gx, gy + 1);
+          if (st === 0 || st === 15) continue;
+          const t = { x: gx + 0.5, y: gy }, r = { x: gx + 1, y: gy + 0.5 }, b = { x: gx + 0.5, y: gy + 1 }, l = { x: gx, y: gy + 0.5 };
+          if (st === 1 || st === 14) segs.push([l, b]);
+          else if (st === 2 || st === 13) segs.push([b, r]);
+          else if (st === 3 || st === 12) segs.push([l, r]);
+          else if (st === 4 || st === 11) segs.push([t, r]);
+          else if (st === 5) { segs.push([l, t], [b, r]); }
+          else if (st === 6 || st === 9) segs.push([t, b]);
+          else if (st === 7 || st === 8) segs.push([l, t]);
+          else if (st === 10) { segs.push([t, r], [l, b]); }
+        }
+      }
+      const key = p => `${Math.round(p.x * 2)},${Math.round(p.y * 2)}`;
+      const adj = new Map();
+      for (const [a, b] of segs) {
+        const ka = key(a), kb = key(b);
+        if (!adj.has(ka)) adj.set(ka, []);
+        if (!adj.has(kb)) adj.set(kb, []);
+        adj.get(ka).push({ pt: b, k: kb });
+        adj.get(kb).push({ pt: a, k: ka });
+      }
+      const used = new Set(), loops = [];
+      for (const [sk, list] of adj.entries()) {
+        for (const n of list) {
+          const eid = sk < n.k ? `${sk}|${n.k}` : `${n.k}|${sk}`;
+          if (used.has(eid)) continue;
+          const loop = [];
+          let ck = sk, next = n;
+          while (next) {
+            const id2 = ck < next.k ? `${ck}|${next.k}` : `${next.k}|${ck}`;
+            if (used.has(id2)) break;
+            used.add(id2);
+            loop.push({ x: -ARENA_R + next.pt.x * STEP, y: -ARENA_R + next.pt.y * STEP });
+            ck = next.k;
+            next = (adj.get(ck) || []).find(c => !used.has(ck < c.k ? `${ck}|${c.k}` : `${c.k}|${ck}`));
+          }
+          if (loop.length >= 4) loops.push(smoothPoly(loop));
+        }
+      }
+      return loops;
+    }
+
+    function smoothPoly(pts) {
+      const out = [];
+      for (let i = 0; i < pts.length; i++) {
+        const p0 = pts[i], p1 = pts[(i + 1) % pts.length];
+        out.push({ x: p0.x * 0.75 + p1.x * 0.25, y: p0.y * 0.75 + p1.y * 0.25 });
+        out.push({ x: p0.x * 0.25 + p1.x * 0.75, y: p0.y * 0.25 + p1.y * 0.75 });
+      }
+      return out;
+    }
+
+    // Game State
+    let players = [];
+    let human = null;
+    let particles = [];
+    let pickups = [];
+    let edgeGlows = [];
+    let inMenu = true;
+    let gameWon = false;
+    let qaPaused = false;
+    let isOnline = false;
+    let colyseusRoom = null;
+    let netSyncTimer = 0;
+    let cam = { x: 0, y: 0 };
+    let dragAngle = null;
+    const keys = new Set();
+
+    let dragOrigin = null;
+    window.addEventListener('keydown', e => {
+      keys.add(e.code);
+      if (e.code === 'KeyP' && !inMenu) qaPaused = !qaPaused;
+    });
+    window.addEventListener('keyup', e => keys.delete(e.code));
+    canvas.addEventListener('pointerdown', e => {
+      if (inMenu) return;
+      dragOrigin = { x: e.clientX, y: e.clientY };
+      joyBase.style.left = `${e.clientX}px`;
+      joyBase.style.top = `${e.clientY}px`;
+      joyKnob.style.transform = 'translate(0px, 0px)';
+      joyBase.classList.remove('hidden');
+    });
+    canvas.addEventListener('pointermove', e => {
+      if (inMenu || !dragOrigin) return;
+      const dx = e.clientX - dragOrigin.x;
+      const dy = e.clientY - dragOrigin.y;
+      const dist = Math.min(36, Math.hypot(dx, dy));
+      if (Math.hypot(dx, dy) > 4) {
+        dragAngle = Math.atan2(dy, dx);
+        joyKnob.style.transform = `translate(${Math.cos(dragAngle) * dist}px, ${Math.sin(dragAngle) * dist}px)`;
+      }
+    });
+    window.addEventListener('pointerup', () => {
+      dragOrigin = null;
+      dragAngle = null;
+      joyBase.classList.add('hidden');
+      joyKnob.style.transform = 'translate(0px, 0px)';
+    });
+
+    function isAreaClear(cx, cy, r) {
+      const rSq = r * r;
+      const minG = worldToGrid(cx - r, cy - r);
+      const maxG = worldToGrid(cx + r, cy + r);
+      for (let gy = minG.gy; gy <= maxG.gy; gy++) {
+        const wy = -ARENA_R + (gy + 0.5) * STEP;
+        for (let gx = minG.gx; gx <= maxG.gx; gx++) {
+          const wx = -ARENA_R + (gx + 0.5) * STEP;
+          const idx = gy * GRID_N + gx;
+          if ((wx - cx) ** 2 + (wy - cy) ** 2 <= rSq && (!validMask[idx] || cells[idx] !== 0)) {
+            return false;
+          }
+        }
+      }
+      return true;
+    }
+
+    function spawnPlayer(id, name, pal, isBot) {
+      let x = null, y = null;
+      for (let t = 0; t < 120; t++) {
+        const r = Math.sqrt(Math.random()) * (ARENA_R - 250);
+        const a = Math.random() * Math.PI * 2;
+        const cx = Math.cos(a) * r, cy = Math.sin(a) * r;
+        if (isAreaClear(cx, cy, 95)) { x = cx; y = cy; break; }
+      }
+      if (x === null) return null;
+      fillCircle(x, y, 85 - STEP * 0.5, id);
+      const baseShape = { ownerId: id, type: 'circle', x, y, r: 85 };
+      allShapes.push(baseShape);
+      return {
+        id, name, pal, isBot,
+        x, y, homeX: x, homeY: y, lastHome: { x, y },
+        angle: Math.random() * Math.PI * 2,
+        trail: [], alive: true, kills: 0,
+        polys: [], polyDirty: true,
+        boostTimer: 0, wallTouchTime: 0, aiTimer: 0, aiAngle: 0
+      };
+    }
+
+    function initArena(withHuman) {
+      cells.fill(0);
+      allShapes = [];
+      terCtx.clearRect(0, 0, TER_SIZE, TER_SIZE);
+      players = [];
+      particles = [];
+      pickups = [];
+      edgeGlows = [];
+
+      if (withHuman) {
+        const name = (nameInput.value || 'Player').trim().slice(0, 14);
+        human = spawnPlayer(1, name, selectedPal, false);
+        players.push(human);
+        cam.x = human.x; cam.y = human.y;
+      } else {
+        human = null;
+      }
+
+      const botPals = PALETTE.filter(p => !withHuman || p.fill !== selectedPal.fill);
+      for (let i = 0; i < 7; i++) {
+        const bot = spawnPlayer(i + 2, BOT_NAMES[i], botPals[i % botPals.length], true);
+        if (bot) players.push(bot);
+      }
+      rebuildTerCanvas();
+    }
+
+    // Start live AI background immediately
+    initArena(false);
+
+    const WIN_QUOTES = [
+      "You didn't just play the arena — you owned every inch of it!",
+      "Unstoppable focus. Total domination. True #1 Champion!",
+      "Legends don't wait for space — they conquer it!"
+    ];
+
+    let winFxParticles = [];
+    let winFxTimer = 0;
+    let winBurstCooldown = 0;
+
+    function spawnWinFirework() {
+      const cols = ['#3b82f6', '#ec4899', '#10b981', '#f59e0b', '#8b5cf6', '#ef4444', '#06b6d4', '#facc15'];
+      const cx = (0.15 + Math.random() * 0.7) * winFxCanvas.width;
+      const cy = (0.12 + Math.random() * 0.5) * winFxCanvas.height;
+      const col = cols[Math.floor(Math.random() * cols.length)];
+      for (let i = 0; i < 42; i++) {
+        const a = Math.random() * Math.PI * 2;
+        const sp = 80 + Math.random() * 240;
+        winFxParticles.push({
+          x: cx, y: cy, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp,
+          color: col, life: 1.0 + Math.random() * 0.5, maxLife: 1.5, size: 3 + Math.random() * 3
+        });
+      }
+    }
+
+    function launchWinConfetti() {
+      winFxParticles = [];
+      winFxTimer = 5.0;
+      winBurstCooldown = 0;
+      winFxCanvas.classList.remove('hidden');
+      spawnWinFirework();
+      spawnWinFirework();
+    }
+
+    window.addEventListener('beforeunload', () => {
+      if (colyseusRoom) colyseusRoom.leave();
+    });
+
+    async function startOnlineSession() {
+      if (colyseusRoom) {
+        try { await colyseusRoom.leave(); } catch {}
+        colyseusRoom = null;
+      }
+
+      const name = (nameInput.value || 'Player').trim().slice(0, 14);
+      const wsProto = location.protocol === 'https:' ? 'wss' : 'ws';
+      const RENDER_WS_URL = ''; // Paste your Render URL e.g. 'wss://chakra-io-server.onrender.com'
+      const wsUrl = RENDER_WS_URL || `${wsProto}://${location.host}`;
+      const client = new Colyseus.Client(wsUrl);
+      colyseusRoom = await client.joinOrCreate('chakra', { name, preferredColor: selectedPal.fill });
+
+      cells.fill(0);
+      allShapes = [];
+      terCtx.clearRect(0, 0, TER_SIZE, TER_SIZE);
+      players = [];
+
+      colyseusRoom.onMessage('init', data => {
+        human = {
+          id: data.myId, name, pal: data.pal, isBot: false,
+          x: data.x, y: data.y, homeX: data.x, homeY: data.y, lastHome: { x: data.x, y: data.y },
+          angle: Math.random() * Math.PI * 2, trail: [], alive: true, kills: 0,
+          polys: [], polyDirty: true, boostTimer: 0, wallTouchTime: 0
+        };
+        fillCircle(data.x, data.y, 85 - STEP * 0.5, data.myId);
+        const baseShape = { ownerId: data.myId, pal: data.pal, type: 'circle', x: data.x, y: data.y, r: 85 };
+        allShapes.push(baseShape);
+        players.push(human);
+        cam.x = human.x; cam.y = human.y;
+
+        for (const s of (data.shapes || [])) {
+          if (s.ownerId === human.id) continue;
+          if (s.type === 'circle') {
+            fillCircle(s.x, s.y, s.r - STEP * 0.5, s.ownerId);
+            allShapes.push(s);
+          } else if (s.type === 'poly' && s.pts) {
+            captureLoop({ id: s.ownerId, pal: s.pal || PALETTE[0], trail: [] }, s.pts, true);
+          }
+        }
+        rebuildTerCanvas();
+      });
+
+      colyseusRoom.onMessage('shape', s => {
+        if (!s || (human && s.ownerId === human.id)) return;
+        if (s.type === 'circle') {
+          fillCircle(s.x, s.y, s.r - STEP * 0.5, s.ownerId);
+          allShapes.push(s);
+          drawShapeOnTer(s);
+        } else if (s.type === 'poly' && s.pts) {
+          const owner = players.find(pl => pl.id === s.ownerId) || { id: s.ownerId, pal: s.pal || PALETTE[0], trail: [] };
+          captureLoop(owner, s.pts, true);
+        }
+      });
+
+      colyseusRoom.onMessage('removeOwner', ({ ownerId }) => {
+        for (let i = 0; i < cells.length; i++) if (cells[i] === ownerId) cells[i] = 0;
+        allShapes = allShapes.filter(s => s.ownerId !== ownerId);
+        players = players.filter(pl => pl.id !== ownerId);
+        rebuildTerCanvas();
+      });
+
+      colyseusRoom.onMessage('killed', ({ victimId, killerId, killerName }) => {
+        const victim = players.find(pl => pl.id === victimId);
+        const killer = players.find(pl => pl.id === killerId);
+        if (victim && victim.alive) {
+          eliminate(victim, killer || null, `${killerName} cut your trail!`, true);
+        }
+      });
+
+      colyseusRoom.state.players.onAdd((rp, sessionId) => {
+        if (sessionId === colyseusRoom.sessionId) return;
+        const localP = {
+          id: rp.id, name: rp.name, pal: { fill: rp.fill, dark: rp.dark },
+          isBot: false, isRemote: true,
+          x: rp.x, y: rp.y, targetX: rp.x, targetY: rp.y,
+          homeX: rp.x, homeY: rp.y, lastHome: { x: rp.x, y: rp.y },
+          angle: rp.angle, targetAngle: rp.angle,
+          trail: [], alive: rp.alive, kills: rp.kills,
+          polys: [], polyDirty: true, boostTimer: 0, wallTouchTime: 0
+        };
+        players.push(localP);
+
+        rp.onChange(() => {
+          localP.targetX = rp.x;
+          localP.targetY = rp.y;
+          localP.targetAngle = rp.angle;
+          localP.kills = rp.kills;
+          try { localP.trail = JSON.parse(rp.trailJson || '[]'); } catch { localP.trail = []; }
+        });
+      });
+
+      colyseusRoom.state.players.onRemove((rp) => {
+        const ownerId = rp.id;
+        for (let i = 0; i < cells.length; i++) if (cells[i] === ownerId) cells[i] = 0;
+        allShapes = allShapes.filter(s => s.ownerId !== ownerId);
+        players = players.filter(pl => pl.id !== ownerId);
+        rebuildTerCanvas();
+      });
+    }
+
+    function startGame(onlineMode = false) {
+      if (document.documentElement.requestFullscreen && !document.fullscreenElement) {
+        document.documentElement.requestFullscreen().catch(() => {});
+      }
+      isOnline = onlineMode;
+      inMenu = false;
+      gameWon = false;
+      winFxTimer = 0;
+      winFxParticles = [];
+      winFxCanvas.classList.add('hidden');
+      goMenu.classList.remove('fullscreen-overlay');
+      goCard.classList.remove('fullscreen-win');
+      winTrophy.classList.add('hidden');
+      winBadge.classList.add('hidden');
+      winQuote.classList.add('hidden');
+      startMenu.classList.add('hidden');
+      goMenu.classList.add('hidden');
+      hud.classList.remove('hidden');
+      if (isOnline) {
+        startOnlineSession();
+      } else {
+        if (colyseusRoom) {
+          try { colyseusRoom.leave(); } catch {}
+          colyseusRoom = null;
+        }
+        initArena(true);
+      }
+      updateHUD();
+    }
+    playBtn.onclick = () => startGame(false);
+    onlineBtn.onclick = () => startGame(true);
+    againBtn.onclick = () => startGame(isOnline);
+
+    function eliminate(victim, killer, reason, fromRemote = false) {
+      if (!victim.alive) return;
+      if (victim === human && inMenu) return;
+      const finalPct = getPct(victim);
+      victim.alive = false;
+      for (let i = 0; i < 24; i++) {
+        const a = Math.random() * Math.PI * 2, sp = 70 + Math.random() * 180;
+        particles.push({ x: victim.x, y: victim.y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, color: victim.pal.fill, life: 0.75 });
+      }
+      const transferTo = (killer && killer !== victim) ? killer.id : 0;
+      for (let i = 0; i < cells.length; i++) {
+        if (cells[i] === victim.id) cells[i] = transferTo;
+      }
+      for (const s of allShapes) {
+        if (s.ownerId === victim.id) s.ownerId = transferTo;
+      }
+      if (killer && killer !== victim) {
+        killer.kills++;
+        const vPath = [victim.lastHome || victim.trail[0] || { x: victim.x, y: victim.y }, ...victim.trail, { x: victim.x, y: victim.y }];
+        const kPath = killer.trail.length > 0
+          ? [killer.lastHome || killer.trail[0], ...killer.trail, { x: killer.x, y: killer.y }]
+          : null;
+        if (kPath) captureLoop(killer, kPath, fromRemote);
+        if (vPath.length >= 2) captureLoop(killer, vPath, fromRemote);
+        killer.trail = [];
+        killer.lastHome = { x: killer.x, y: killer.y };
+        killer.polyDirty = true;
+      }
+      rebuildTerCanvas();
+      victim.trail = [];
+      victim.polys = [];
+
+      if (isOnline && !fromRemote && victim.isRemote && killer === human && colyseusRoom) {
+        colyseusRoom.send('kill', { victimId: victim.id, killerName: human.name });
+      }
+      if (victim === human) {
+        if (isOnline && colyseusRoom) {
+          try { colyseusRoom.leave(); } catch {}
+          colyseusRoom = null;
+        }
+        inMenu = true;
+        goTitle.textContent = 'GAME OVER';
+        goReason.textContent = reason;
+        goPct.textContent = `${finalPct.toFixed(1)}%`;
+        goKills.textContent = human.kills;
+        goMenu.classList.remove('hidden');
+      } else if (victim.isBot) {
+        setTimeout(() => {
+          const idx = players.indexOf(victim);
+          if (idx !== -1) {
+            const np = spawnPlayer(victim.id, victim.name, victim.pal, true);
+            if (np) players[idx] = np;
+          }
+        }, 3000);
+      }
+    }
+
+    function getPct(p) {
+      let c = 0;
+      for (let i = 0; i < cells.length; i++) if (cells[i] === p.id) c++;
+      return (c / Math.max(1, totalValid)) * 100;
+    }
+
+    function normAngle(a) {
+      while (a > Math.PI) a -= Math.PI * 2;
+      while (a < -Math.PI) a += Math.PI * 2;
+      return a;
+    }
+
+    let lastT = performance.now(), hudTimer = 0, pickupTimer = 3;
+    function loop(now) {
+      requestAnimationFrame(loop);
+      const dt = Math.min(0.05, (now - lastT) / 1000);
+      lastT = now;
+
+      pickupTimer -= dt;
+      if (pickupTimer <= 0 && pickups.length < 5) {
+        pickupTimer = 6;
+        const r = Math.random() * (ARENA_R - 200), a = Math.random() * Math.PI * 2;
+        pickups.push({ x: Math.cos(a) * r, y: Math.sin(a) * r });
+      }
+
+      for (const p of players) {
+        if (!p.alive || gameWon || qaPaused) continue;
+        if (p.isRemote) {
+          if (p.targetAngle !== undefined) {
+            p.angle += normAngle(p.targetAngle - p.angle) * Math.min(1, dt * 14);
+          }
+          if (p.targetX !== undefined) {
+            // 60 FPS dead-reckoning extrapolation between Firebase packets
+            p.targetX += Math.cos(p.angle) * SPEED * dt;
+            p.targetY += Math.sin(p.angle) * SPEED * dt;
+            p.x += (p.targetX - p.x) * Math.min(1, dt * 12);
+            p.y += (p.targetY - p.y) * Math.min(1, dt * 12);
+          }
+          // Keep remote player's lastHome updated when inside their territory
+          if (getOwner(p.x, p.y) === p.id) {
+            p.lastHome = { x: p.x, y: p.y };
+          }
+          continue;
+        }
+        if (p.boostTimer > 0) p.boostTimer -= dt;
+
+        if (p === human) {
+          if (keys.has('ArrowLeft') || keys.has('KeyA')) p.angle -= TURN_SPEED * dt;
+          else if (keys.has('ArrowRight') || keys.has('KeyD')) p.angle += TURN_SPEED * dt;
+          else if (dragAngle !== null) {
+            const diff = normAngle(dragAngle - p.angle);
+            if (Math.abs(diff) > 2.0) {
+              p.angle = dragAngle; // Instant 180° reversal
+            } else {
+              p.angle += Math.max(-TURN_SPEED * dt, Math.min(TURN_SPEED * dt, diff));
+            }
+          }
+        } else {
+          p.aiTimer -= dt;
+          const distC = Math.hypot(p.x, p.y);
+          let targetA = p.aiAngle;
+          if (distC > ARENA_R - 140) targetA = Math.atan2(-p.y, -p.x);
+          else if (p.trail.length > 28) targetA = Math.atan2(p.homeY - p.y, p.homeX - p.x);
+          else if (p.aiTimer <= 0) {
+            p.aiTimer = 0.5 + Math.random() * 0.9;
+            p.aiAngle = p.angle + (Math.random() - 0.5) * 2.2;
+            targetA = p.aiAngle;
+          }
+          const diff = normAngle(targetA - p.angle);
+          p.angle += Math.max(-TURN_SPEED * dt, Math.min(TURN_SPEED * dt, diff));
+        }
+
+        const wallMult = 1 + Math.min(1.4, p.wallTouchTime * 0.55);
+        const sp = SPEED * (p.boostTimer > 0 ? 1.4 : 1.0) * wallMult;
+        p.x += Math.cos(p.angle) * sp * dt;
+        p.y += Math.sin(p.angle) * sp * dt;
+
+        // Circular Edge Slide + Tangent Facing + Speed Ramp + Glowing Edge
+        const d = Math.hypot(p.x, p.y);
+        if (d > ARENA_R - CUBE_SIZE / 2) {
+          const ang = Math.atan2(p.y, p.x);
+          p.x = Math.cos(ang) * (ARENA_R - CUBE_SIZE / 2);
+          p.y = Math.sin(ang) * (ARENA_R - CUBE_SIZE / 2);
+
+          // Face the tangent direction of movement along the boundary
+          const t1 = normAngle(ang + Math.PI / 2);
+          const t2 = normAngle(ang - Math.PI / 2);
+          const tangent = Math.abs(normAngle(t1 - p.angle)) < Math.abs(normAngle(t2 - p.angle)) ? t1 : t2;
+          const tDiff = normAngle(tangent - p.angle);
+          p.angle += tDiff * Math.min(1, dt * 14);
+
+          p.wallTouchTime += dt;
+          edgeGlows.push({ angle: ang, color: p.pal.fill, life: 0.35 });
+        } else {
+          p.wallTouchTime = Math.max(0, p.wallTouchTime - dt * 2.5);
+        }
+
+        // Pickups
+        for (let i = pickups.length - 1; i >= 0; i--) {
+          if (Math.hypot(p.x - pickups[i].x, p.y - pickups[i].y) < 28) {
+            p.boostTimer = 5.0;
+            pickups.splice(i, 1);
+          }
+        }
+
+        if (getOwner(p.x, p.y) === p.id) {
+          p.homeX = p.x; p.homeY = p.y;
+          if (p.trail.length > 0) captureLoop(p);
+          else p.trail = [];
+          p.lastHome = { x: p.x, y: p.y };
+        } else {
+          const last = p.trail[p.trail.length - 1];
+          if (!last || Math.hypot(p.x - last.x, p.y - last.y) > 10) {
+            p.trail.push({ x: p.x, y: p.y });
+          }
+        }
+
+        if (p.polyDirty) {
+          p.polys = extractPolygons(p.id);
+          p.polyDirty = false;
+        }
+      }
+
+      // Trail cutting (segment-to-point distance, self-trail is safe)
+      const distToSegSq = (px, py, ax, ay, bx, by) => {
+        const dx = bx - ax, dy = by - ay, lenSq = dx * dx + dy * dy;
+        if (lenSq === 0) return (px - ax) ** 2 + (py - ay) ** 2;
+        const t = Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / lenSq));
+        return (px - (ax + t * dx)) ** 2 + (py - (ay + t * dy)) ** 2;
+      };
+      for (const a of players) {
+        if (!a.alive) continue;
+        for (const b of players) {
+          if (!b.alive || a === b || b.trail.length === 0) continue;
+          let hit = false;
+          for (let i = 0; i < b.trail.length - 1; i++) {
+            if (distToSegSq(a.x, a.y, b.trail[i].x, b.trail[i].y, b.trail[i + 1].x, b.trail[i + 1].y) < 16 * 16) {
+              hit = true; break;
+            }
+          }
+          if (!hit && distToSegSq(a.x, a.y, b.trail[b.trail.length - 1].x, b.trail[b.trail.length - 1].y, b.x, b.y) < 16 * 16) {
+            hit = true;
+          }
+          if (hit) eliminate(b, a, `${a.name} cut your trail!`);
+        }
+      }
+
+      if (human && human.alive) {
+        cam.x += (human.x - cam.x) * 0.14;
+        cam.y += (human.y - cam.y) * 0.14;
+      } else {
+        cam.x += (0 - cam.x) * 0.02;
+        cam.y += (0 - cam.y) * 0.02;
+      }
+
+      if (isOnline && human && colyseusRoom && !inMenu) {
+        netSyncTimer += dt;
+        if (netSyncTimer >= 0.033) {
+          netSyncTimer = 0;
+          colyseusRoom.send('move', {
+            x: Math.round(human.x),
+            y: Math.round(human.y),
+            angle: Number(human.angle.toFixed(2)),
+            kills: human.kills,
+            trailJson: JSON.stringify(human.trail.slice(-45).map(pt => ({ x: Math.round(pt.x), y: Math.round(pt.y) })))
+          });
+        }
+      }
+
+      hudTimer += dt;
+      if (hudTimer > 0.12 && !inMenu) {
+        hudTimer = 0;
+        updateHUD();
+      }
+
+      draw(dt);
+
+      if (winFxTimer > 0 || winFxParticles.length > 0) {
+        winFxCtx.clearRect(0, 0, winFxCanvas.width, winFxCanvas.height);
+        if (winFxTimer > 0) {
+          winFxTimer -= dt;
+          winBurstCooldown -= dt;
+          if (winBurstCooldown <= 0) {
+            winBurstCooldown = 0.45;
+            spawnWinFirework();
+          }
+        }
+        for (let i = winFxParticles.length - 1; i >= 0; i--) {
+          const fp = winFxParticles[i];
+          fp.vy += 180 * dt;
+          fp.x += fp.vx * dt;
+          fp.y += fp.vy * dt;
+          fp.life -= dt;
+          if (fp.life <= 0) { winFxParticles.splice(i, 1); continue; }
+          winFxCtx.globalAlpha = Math.max(0, fp.life / fp.maxLife);
+          winFxCtx.fillStyle = fp.color;
+          winFxCtx.beginPath();
+          winFxCtx.arc(fp.x, fp.y, fp.size, 0, Math.PI * 2);
+          winFxCtx.fill();
+        }
+        winFxCtx.globalAlpha = 1;
+        if (winFxTimer <= 0 && winFxParticles.length === 0) {
+          winFxCanvas.classList.add('hidden');
+        }
+      }
+    }
+
+    function updateHUD() {
+      const sorted = players.filter(p => p.alive).map(p => ({ p, pct: getPct(p) })).sort((a, b) => b.pct - a.pct);
+      const esc = s => s.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+      lbList.innerHTML = sorted.slice(0, 5).map(({ p, pct }, idx) =>
+        `<li class="lb-row"><span class="lb-name"><span class="lb-dot" style="background:${p.pal.fill}"></span>${idx === 0 ? '👑 ' : ''}${esc(p.name)}</span><span>${pct.toFixed(1)}%</span></li>`
+      ).join('');
+
+      if (human) {
+        const myPct = getPct(human);
+        progBar.style.width = `${Math.min(100, myPct)}%`;
+        progText.textContent = `${myPct.toFixed(1)}%`;
+        if (myPct >= 98.5 && !inMenu) {
+          inMenu = true;
+          gameWon = true;
+          launchWinConfetti();
+          goMenu.classList.add('fullscreen-overlay');
+          goCard.classList.add('fullscreen-win');
+          winTrophy.classList.remove('hidden');
+          goTitle.textContent = '100% VICTORY!';
+          winBadge.textContent = `👑 ${human.name}`;
+          winBadge.classList.remove('hidden');
+          winQuote.textContent = `"${WIN_QUOTES[Math.floor(Math.random() * WIN_QUOTES.length)]}"`;
+          winQuote.classList.remove('hidden');
+          goReason.textContent = 'You conquered the entire arena!';
+          goPct.textContent = '100%';
+          goKills.textContent = human.kills;
+          goMenu.classList.remove('hidden');
+        }
+      }
+
+      // Minimap (rendered directly from cells so 100% fill has zero polygon artifacts)
+      mmCtx.clearRect(0, 0, 116, 116);
+      const scale = 58 / ARENA_R;
+      const pColors = new Map(players.map(p => [p.id, p.pal.fill]));
+      const cellPx = STEP * scale + 0.8;
+      for (let gy = 0; gy < GRID_N; gy++) {
+        const wy = -ARENA_R + gy * STEP;
+        for (let gx = 0; gx < GRID_N; gx++) {
+          const id = cells[gy * GRID_N + gx];
+          if (id > 0 && pColors.has(id)) {
+            mmCtx.fillStyle = pColors.get(id);
+            mmCtx.fillRect(58 + (-ARENA_R + gx * STEP) * scale, 58 + wy * scale, cellPx, cellPx);
+          }
+        }
+      }
+      for (const pk of pickups) {
+        mmCtx.fillStyle = '#facc15';
+        mmCtx.beginPath();
+        mmCtx.arc(58 + pk.x * scale, 58 + pk.y * scale, 2.2, 0, Math.PI * 2);
+        mmCtx.fill();
+      }
+      for (const p of players) {
+        if (!p.alive) continue;
+        // Show active trail on minimap
+        if (p.trail && p.trail.length >= 2) {
+          mmCtx.strokeStyle = p.pal.fill;
+          mmCtx.lineWidth = 1.5;
+          mmCtx.beginPath();
+          p.trail.forEach((pt, idx) => idx === 0 ? mmCtx.moveTo(58 + pt.x * scale, 58 + pt.y * scale) : mmCtx.lineTo(58 + pt.x * scale, 58 + pt.y * scale));
+          mmCtx.lineTo(58 + p.x * scale, 58 + p.y * scale);
+          mmCtx.stroke();
+        }
+        // Show every player dot on minimap
+        mmCtx.fillStyle = p === human ? '#0f172a' : p.pal.fill;
+        mmCtx.strokeStyle = '#ffffff';
+        mmCtx.lineWidth = 1.2;
+        mmCtx.beginPath();
+        mmCtx.arc(58 + p.x * scale, 58 + p.y * scale, p === human ? 3.8 : 2.8, 0, Math.PI * 2);
+        mmCtx.fill();
+        mmCtx.stroke();
+      }
+    }
+
+    function draw(dt) {
+      ctx.fillStyle = '#e2e6ee';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+      ctx.save();
+      ctx.translate(canvas.width / 2 - cam.x, canvas.height / 2 - cam.y);
+
+      // Pure Clean Circular Arena (NO GRID)
+      ctx.fillStyle = '#F4F5F7';
+      ctx.beginPath();
+      ctx.arc(0, 0, ARENA_R, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.strokeStyle = '#cbd5e1';
+      ctx.lineWidth = 14;
+      ctx.stroke();
+
+      // Glowing Edge Slide Arcs
+      for (let i = edgeGlows.length - 1; i >= 0; i--) {
+        const eg = edgeGlows[i];
+        eg.life -= dt;
+        if (eg.life <= 0) { edgeGlows.splice(i, 1); continue; }
+        ctx.save();
+        ctx.strokeStyle = eg.color;
+        ctx.globalAlpha = eg.life / 0.35;
+        ctx.lineWidth = 14;
+        ctx.beginPath();
+        ctx.arc(0, 0, ARENA_R, eg.angle - 0.08, eg.angle + 0.08);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      // 3D Paper Extruded Territories (Silky Curved Vector Paths)
+      const traceSmooth = (poly, yOff) => {
+        const n = poly.length;
+        const m0x = (poly[n - 1].x + poly[0].x) * 0.5;
+        const m0y = (poly[n - 1].y + poly[0].y) * 0.5 + yOff;
+        ctx.moveTo(m0x, m0y);
+        for (let i = 0; i < n; i++) {
+          const p = poly[i];
+          const next = poly[(i + 1) % n];
+          const mx = (p.x + next.x) * 0.5;
+          const my = (p.y + next.y) * 0.5 + yOff;
+          ctx.quadraticCurveTo(p.x, p.y + yOff, mx, my);
+        }
+        ctx.closePath();
+      };
+
+      // Clip territories & trails cleanly inside the circular arena
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(0, 0, ARENA_R - 7, 0, Math.PI * 2);
+      ctx.clip();
+
+      // Draw exact vector territories from offscreen canvas with subtle 3D paper drop shadow
+      ctx.save();
+      ctx.shadowColor = 'rgba(15, 23, 42, 0.22)';
+      ctx.shadowBlur = 0;
+      ctx.shadowOffsetY = 5;
+      ctx.drawImage(terCanvas, -ARENA_R, -ARENA_R, ARENA_R * 2, ARENA_R * 2);
+      ctx.restore();
+
+      // Smooth Vector Trails
+      for (const p of players) {
+        if (!p.alive || p.trail.length < 2) continue;
+        ctx.save();
+        ctx.strokeStyle = p.pal.fill;
+        ctx.globalAlpha = 0.45;
+        ctx.lineWidth = 18;
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        ctx.beginPath();
+        ctx.moveTo(p.trail[0].x, p.trail[0].y);
+        for (let i = 1; i < p.trail.length; i++) ctx.lineTo(p.trail[i].x, p.trail[i].y);
+        ctx.lineTo(p.x, p.y);
+        ctx.stroke();
+        ctx.restore();
+      }
+      ctx.restore();
+
+      // Speed Pickups
+      for (const pk of pickups) {
+        ctx.fillStyle = '#facc15';
+        ctx.beginPath();
+        ctx.arc(pk.x, pk.y, 11, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 3;
+        ctx.stroke();
+      }
+
+      // Leader for Golden Crown
+      let leader = null, bestPct = -1;
+      for (const p of players) {
+        if (!p.alive || gameWon || qaPaused) continue;
+        if (p.isRemote) {
+          if (p.targetAngle !== undefined) {
+            p.angle += normAngle(p.targetAngle - p.angle) * Math.min(1, dt * 14);
+          }
+          if (p.targetX !== undefined) {
+            // 60 FPS dead-reckoning extrapolation between Firebase packets
+            p.targetX += Math.cos(p.angle) * SPEED * dt;
+            p.targetY += Math.sin(p.angle) * SPEED * dt;
+            p.x += (p.targetX - p.x) * Math.min(1, dt * 12);
+            p.y += (p.targetY - p.y) * Math.min(1, dt * 12);
+          }
+          // Keep remote player's lastHome updated when inside their territory
+          if (getOwner(p.x, p.y) === p.id) {
+            p.lastHome = { x: p.x, y: p.y };
+          }
+          continue;
+        }
+        const pct = getPct(p);
+        if (pct > bestPct) { bestPct = pct; leader = p; }
+      }
+
+      // Players (100% Rounded 3D Paper Discs + Eyes + Crown)
+      for (const p of players) {
+        if (!p.alive || gameWon || qaPaused) continue;
+        if (p.isRemote) {
+          if (p.targetAngle !== undefined) {
+            p.angle += normAngle(p.targetAngle - p.angle) * Math.min(1, dt * 14);
+          }
+          if (p.targetX !== undefined) {
+            // 60 FPS dead-reckoning extrapolation between Firebase packets
+            p.targetX += Math.cos(p.angle) * SPEED * dt;
+            p.targetY += Math.sin(p.angle) * SPEED * dt;
+            p.x += (p.targetX - p.x) * Math.min(1, dt * 12);
+            p.y += (p.targetY - p.y) * Math.min(1, dt * 12);
+          }
+          // Keep remote player's lastHome updated when inside their territory
+          if (getOwner(p.x, p.y) === p.id) {
+            p.lastHome = { x: p.x, y: p.y };
+          }
+          continue;
+        }
+        const r = CUBE_SIZE / 2 + 2;
+        ctx.save();
+        ctx.translate(p.x, p.y);
+        ctx.rotate(p.angle);
+        ctx.fillStyle = p.pal.dark;
+        ctx.beginPath();
+        ctx.arc(0, 4, r, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = p.pal.fill;
+        ctx.beginPath();
+        ctx.arc(0, 0, r, 0, Math.PI * 2);
+        ctx.fill();
+        // Cute eyes
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath();
+        ctx.arc(6, -5, 3.5, 0, Math.PI * 2);
+        ctx.arc(6, 5, 3.5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+
+        if (p === leader) {
+          ctx.font = '18px sans-serif';
+          ctx.textAlign = 'center';
+          ctx.fillText('👑', p.x, p.y - 24);
+        }
+        ctx.fillStyle = '#1e293b';
+        ctx.font = 'bold 12px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText(p.name, p.x, p.y + 30);
+      }
+
+      // Confetti Particles
+      for (let i = particles.length - 1; i >= 0; i--) {
+        const pt = particles[i];
+        pt.x += pt.vx * dt; pt.y += pt.vy * dt; pt.life -= dt;
+        if (pt.life <= 0) { particles.splice(i, 1); continue; }
+        ctx.globalAlpha = pt.life / 0.75;
+        ctx.fillStyle = pt.color;
+        ctx.fillRect(pt.x - 4, pt.y - 4, 8, 8);
+        ctx.globalAlpha = 1;
+      }
+
+      ctx.restore();
+    }
+
+    requestAnimationFrame(loop);
+  </script>
+</body>
+</html>
