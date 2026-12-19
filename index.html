@@ -59,6 +59,15 @@
       border-radius: 50%; background: rgba(59, 130, 246, 0.8);
       box-shadow: 0 4px 12px rgba(59, 130, 246, 0.45);
     }
+    #kill-feed {
+      position: absolute; top: 140px; left: 14px; display: flex; flex-direction: column; gap: 5px;
+      pointer-events: none; z-index: 12;
+    }
+    .kf-toast {
+      background: rgba(15, 23, 42, 0.78); color: #f8fafc; font-size: 11px; font-weight: 700;
+      padding: 5px 10px; border-radius: 8px; border-left: 3px solid #3b82f6;
+      backdrop-filter: blur(4px);
+    }
 
     .overlay {
       position: fixed; inset: 0; z-index: 20;
@@ -208,6 +217,7 @@
       <div id="progress-bar"></div>
       <div id="progress-text">0.0%</div>
     </div>
+    <div id="kill-feed"></div>
     <div id="joy-base" class="hidden"><div id="joy-knob"></div></div>
   </div>
 
@@ -294,6 +304,15 @@
     const winFxCtx = winFxCanvas.getContext('2d');
     const winBadge = document.getElementById('win-player-badge');
     const winQuote = document.getElementById('win-quote');
+    const killFeedEl = document.getElementById('kill-feed');
+    function addKillFeed(msg, col) {
+      const el = document.createElement('div');
+      el.className = 'kf-toast';
+      el.style.borderLeftColor = col || '#3b82f6';
+      el.textContent = msg;
+      killFeedEl.appendChild(el);
+      setTimeout(() => el.remove(), 3200);
+    }
 
     const splashEl = document.getElementById('splash-screen');
     setTimeout(() => {
@@ -857,6 +876,8 @@
         localP.targetY = data.y;
         localP.targetAngle = data.angle;
         localP.kills = data.kills || 0;
+        localP.boostTimer = data.boost ? 1.0 : 0;
+        localP.wallTouchTime = data.wallTouchTime || 0;
         if (Array.isArray(data.trail)) {
           localP.trail = data.trail;
         }
@@ -943,6 +964,7 @@
       }
       if (killer && killer !== victim) {
         killer.kills++;
+        addKillFeed(`⚡ ${killer.name} eliminated ${victim.name}`, killer.pal.fill);
         const vPath = [victim.lastHome || victim.trail[0] || { x: victim.x, y: victim.y }, ...victim.trail, { x: victim.x, y: victim.y }];
         const kPath = killer.trail.length > 0
           ? [killer.lastHome || killer.trail[0], ...killer.trail, { x: killer.x, y: killer.y }]
@@ -1016,11 +1038,16 @@
             p.angle += normAngle(p.targetAngle - p.angle) * Math.min(1, dt * 14);
           }
           if (p.targetX !== undefined) {
-            // 60 FPS dead-reckoning extrapolation between Colyseus packets
-            p.targetX += Math.cos(p.angle) * SPEED * dt;
-            p.targetY += Math.sin(p.angle) * SPEED * dt;
+            // 60 FPS dead-reckoning extrapolation matching remote speed & boundary glow
+            const rWallMult = 1 + Math.min(1.4, (p.wallTouchTime || 0) * 0.55);
+            const rSp = SPEED * (p.boostTimer > 0 ? 1.4 : 1.0) * rWallMult;
+            p.targetX += Math.cos(p.angle) * rSp * dt;
+            p.targetY += Math.sin(p.angle) * rSp * dt;
             p.x += (p.targetX - p.x) * Math.min(1, dt * 12);
             p.y += (p.targetY - p.y) * Math.min(1, dt * 12);
+            if (Math.hypot(p.x, p.y) > ARENA_R - CUBE_SIZE / 2 - 4) {
+              edgeGlows.push({ angle: Math.atan2(p.y, p.x), color: p.pal.fill, life: 0.25 });
+            }
           }
           // Keep remote player's lastHome updated when inside their territory
           if (getOwner(p.x, p.y) === p.id) {
@@ -1152,6 +1179,8 @@
             y: Math.round(human.y),
             angle: Number(human.angle.toFixed(2)),
             kills: human.kills,
+            boost: human.boostTimer > 0,
+            wallTouchTime: Number(human.wallTouchTime.toFixed(2)),
             trail: compactTrail,
             trailJson: JSON.stringify(compactTrail)
           });
@@ -1373,11 +1402,16 @@
             p.angle += normAngle(p.targetAngle - p.angle) * Math.min(1, dt * 14);
           }
           if (p.targetX !== undefined) {
-            // 60 FPS dead-reckoning extrapolation between Colyseus packets
-            p.targetX += Math.cos(p.angle) * SPEED * dt;
-            p.targetY += Math.sin(p.angle) * SPEED * dt;
+            // 60 FPS dead-reckoning extrapolation matching remote speed & boundary glow
+            const rWallMult = 1 + Math.min(1.4, (p.wallTouchTime || 0) * 0.55);
+            const rSp = SPEED * (p.boostTimer > 0 ? 1.4 : 1.0) * rWallMult;
+            p.targetX += Math.cos(p.angle) * rSp * dt;
+            p.targetY += Math.sin(p.angle) * rSp * dt;
             p.x += (p.targetX - p.x) * Math.min(1, dt * 12);
             p.y += (p.targetY - p.y) * Math.min(1, dt * 12);
+            if (Math.hypot(p.x, p.y) > ARENA_R - CUBE_SIZE / 2 - 4) {
+              edgeGlows.push({ angle: Math.atan2(p.y, p.x), color: p.pal.fill, life: 0.25 });
+            }
           }
           // Keep remote player's lastHome updated when inside their territory
           if (getOwner(p.x, p.y) === p.id) {
@@ -1397,11 +1431,16 @@
             p.angle += normAngle(p.targetAngle - p.angle) * Math.min(1, dt * 14);
           }
           if (p.targetX !== undefined) {
-            // 60 FPS dead-reckoning extrapolation between Colyseus packets
-            p.targetX += Math.cos(p.angle) * SPEED * dt;
-            p.targetY += Math.sin(p.angle) * SPEED * dt;
+            // 60 FPS dead-reckoning extrapolation matching remote speed & boundary glow
+            const rWallMult = 1 + Math.min(1.4, (p.wallTouchTime || 0) * 0.55);
+            const rSp = SPEED * (p.boostTimer > 0 ? 1.4 : 1.0) * rWallMult;
+            p.targetX += Math.cos(p.angle) * rSp * dt;
+            p.targetY += Math.sin(p.angle) * rSp * dt;
             p.x += (p.targetX - p.x) * Math.min(1, dt * 12);
             p.y += (p.targetY - p.y) * Math.min(1, dt * 12);
+            if (Math.hypot(p.x, p.y) > ARENA_R - CUBE_SIZE / 2 - 4) {
+              edgeGlows.push({ angle: Math.atan2(p.y, p.x), color: p.pal.fill, life: 0.25 });
+            }
           }
           // Keep remote player's lastHome updated when inside their territory
           if (getOwner(p.x, p.y) === p.id) {

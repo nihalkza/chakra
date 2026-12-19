@@ -78,6 +78,8 @@ class ChakraRoom extends Room {
         y: p.y,
         angle: p.angle,
         kills: p.kills,
+        boost: !!data.boost,
+        wallTouchTime: data.wallTouchTime || 0,
         trail: Array.isArray(data.trail) ? data.trail : []
       }, { except: client });
     });
