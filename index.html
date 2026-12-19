@@ -1396,58 +1396,14 @@
       // Leader for Golden Crown
       let leader = null, bestPct = -1;
       for (const p of players) {
-        if (!p.alive || gameWon || qaPaused) continue;
-        if (p.isRemote) {
-          if (p.targetAngle !== undefined) {
-            p.angle += normAngle(p.targetAngle - p.angle) * Math.min(1, dt * 14);
-          }
-          if (p.targetX !== undefined) {
-            // 60 FPS dead-reckoning extrapolation matching remote speed & boundary glow
-            const rWallMult = 1 + Math.min(1.4, (p.wallTouchTime || 0) * 0.55);
-            const rSp = SPEED * (p.boostTimer > 0 ? 1.4 : 1.0) * rWallMult;
-            p.targetX += Math.cos(p.angle) * rSp * dt;
-            p.targetY += Math.sin(p.angle) * rSp * dt;
-            p.x += (p.targetX - p.x) * Math.min(1, dt * 12);
-            p.y += (p.targetY - p.y) * Math.min(1, dt * 12);
-            if (Math.hypot(p.x, p.y) > ARENA_R - CUBE_SIZE / 2 - 4) {
-              edgeGlows.push({ angle: Math.atan2(p.y, p.x), color: p.pal.fill, life: 0.25 });
-            }
-          }
-          // Keep remote player's lastHome updated when inside their territory
-          if (getOwner(p.x, p.y) === p.id) {
-            p.lastHome = { x: p.x, y: p.y };
-          }
-          continue;
-        }
+        if (!p.alive) continue;
         const pct = getPct(p);
         if (pct > bestPct) { bestPct = pct; leader = p; }
       }
 
       // Players (100% Rounded 3D Paper Discs + Eyes + Crown)
       for (const p of players) {
-        if (!p.alive || gameWon || qaPaused) continue;
-        if (p.isRemote) {
-          if (p.targetAngle !== undefined) {
-            p.angle += normAngle(p.targetAngle - p.angle) * Math.min(1, dt * 14);
-          }
-          if (p.targetX !== undefined) {
-            // 60 FPS dead-reckoning extrapolation matching remote speed & boundary glow
-            const rWallMult = 1 + Math.min(1.4, (p.wallTouchTime || 0) * 0.55);
-            const rSp = SPEED * (p.boostTimer > 0 ? 1.4 : 1.0) * rWallMult;
-            p.targetX += Math.cos(p.angle) * rSp * dt;
-            p.targetY += Math.sin(p.angle) * rSp * dt;
-            p.x += (p.targetX - p.x) * Math.min(1, dt * 12);
-            p.y += (p.targetY - p.y) * Math.min(1, dt * 12);
-            if (Math.hypot(p.x, p.y) > ARENA_R - CUBE_SIZE / 2 - 4) {
-              edgeGlows.push({ angle: Math.atan2(p.y, p.x), color: p.pal.fill, life: 0.25 });
-            }
-          }
-          // Keep remote player's lastHome updated when inside their territory
-          if (getOwner(p.x, p.y) === p.id) {
-            p.lastHome = { x: p.x, y: p.y };
-          }
-          continue;
-        }
+        if (!p.alive) continue;
         const r = CUBE_SIZE / 2 + 2;
         ctx.save();
         ctx.translate(p.x, p.y);
