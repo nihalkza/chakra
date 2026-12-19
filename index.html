@@ -68,6 +68,21 @@
       padding: 5px 10px; border-radius: 8px; border-left: 3px solid #3b82f6;
       backdrop-filter: blur(4px);
     }
+    #ping-badge {
+      position: fixed; bottom: 12px; left: 12px; z-index: 45; pointer-events: none;
+      font-size: 11px; font-weight: 800; color: #0f172a; opacity: 0.45;
+      background: rgba(255, 255, 255, 0.65); padding: 3px 8px; border-radius: 6px;
+    }
+    #round-timer-banner {
+      position: fixed; top: 14px; right: 14px; z-index: 45; pointer-events: none;
+      background: rgba(15, 23, 42, 0.88); color: #facc15;
+      border: 1px solid rgba(250, 204, 21, 0.45);
+      padding: 8px 14px; border-radius: 999px; font-size: 13px; font-weight: 900;
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+    }
+    #menu-status {
+      margin-top: 10px; font-size: 12px; font-weight: 700; color: #ef4444; min-height: 16px;
+    }
 
     .overlay {
       position: fixed; inset: 0; z-index: 20;
@@ -207,6 +222,9 @@
 
   <canvas id="game"></canvas>
 
+  <div id="ping-badge">Offline</div>
+  <div id="round-timer-banner" class="hidden"></div>
+
   <div id="hud" class="hidden">
     <canvas id="minimap" width="116" height="116"></canvas>
     <div id="leaderboard">
@@ -237,6 +255,7 @@
         <button id="play-btn" class="btn">OFFLINE</button>
         <button id="online-btn" class="btn btn-online">ONLINE</button>
       </div>
+      <div id="menu-status"></div>
     </div>
   </div>
 
@@ -260,7 +279,7 @@
   <script type="module">
     import { Client as ColyseusClient } from 'https://esm.sh/colyseus.js@0.15.20';
     const ARENA_R = 1600;
-    const GRID_N = 200;
+    const GRID_N = 160;
     const STEP = (ARENA_R * 2) / GRID_N;
     const SPEED = 225;
     const TURN_SPEED = 12.0;
@@ -304,6 +323,9 @@
     const winFxCtx = winFxCanvas.getContext('2d');
     const winBadge = document.getElementById('win-player-badge');
     const winQuote = document.getElementById('win-quote');
+    const pingBadge = document.getElementById('ping-badge');
+    const roundTimerBanner = document.getElementById('round-timer-banner');
+    const menuStatusEl = document.getElementById('menu-status');
     const killFeedEl = document.getElementById('kill-feed');
     function addKillFeed(msg, col) {
       const el = document.createElement('div');
@@ -733,7 +755,30 @@
       if (colyseusRoom) colyseusRoom.leave();
     });
 
+    let onlineMyId = null;
+    let roundCountdownTimer = null;
+    let pingInterval = null;
+
+    function rebuildFromServerShapes(shapes) {
+      cells.fill(0);
+      allShapes = [];
+      for (const s of (shapes || [])) {
+        allShapes.push(s);
+        if (s.type === 'circle') {
+          fillCircle(s.x, s.y, s.r - STEP * 0.5, s.ownerId);
+        } else if (s.type === 'cells' && s.list) {
+          for (const idx of s.list) cells[idx] = s.ownerId;
+        }
+      }
+      rebuildTerCanvas();
+    }
+
     async function startOnlineSession() {
+      clearInterval(roundCountdownTimer);
+      clearInterval(pingInterval);
+      roundTimerBanner.classList.add('hidden');
+      menuStatusEl.textContent = '';
+
       if (colyseusRoom) {
         try { await colyseusRoom.leave(); } catch {}
         colyseusRoom = null;
@@ -741,46 +786,163 @@
 
       const name = (nameInput.value || 'Player').trim().slice(0, 14);
       const wsProto = location.protocol === 'https:' ? 'wss' : 'ws';
-      const RENDER_WS_URL = 'wss://chakra-io-server.onrender.com';
+      const httpProto = location.protocol === 'https:' ? 'https' : 'http';
+      const RENDER_HOST = 'chakra-io-server.onrender.com';
       const isLocal = location.hostname === 'localhost' || location.hostname === '127.0.0.1';
-      const wsUrl = isLocal ? `${wsProto}://${location.host}` : RENDER_WS_URL;
-      const client = new ColyseusClient(wsUrl);
-      colyseusRoom = await client.joinOrCreate('chakra', { name, preferredColor: selectedPal.fill });
+      const host = isLocal ? location.host : RENDER_HOST;
+      const wsUrl = `${wsProto}://${host}`;
+      const httpUrl = `${httpProto}://${host}`;
+
+      try {
+        const res = await fetch(`${httpUrl}/room-status`);
+        const status = await res.json();
+        if (status.full) {
+          inMenu = true;
+          hud.classList.add('hidden');
+          startMenu.classList.remove('hidden');
+          menuStatusEl.textContent = `Arena Full (${status.clients}/${status.maxClients}) — Wait for room to get free!`;
+          return;
+        }
+        const client = new ColyseusClient(wsUrl);
+        if (status.exists && status.roomId) {
+          colyseusRoom = await client.joinById(status.roomId, { name, preferredColor: selectedPal.fill });
+        } else {
+          colyseusRoom = await client.joinOrCreate('chakra', {
+            roomKey: 'global',
+            name,
+            preferredColor: selectedPal.fill
+          });
+        }
+      } catch (err) {
+        inMenu = true;
+        hud.classList.add('hidden');
+        startMenu.classList.remove('hidden');
+        menuStatusEl.textContent = 'Wait for room to get free! (' + (err && err.message ? err.message : 'Unable to join') + ')';
+        return;
+      }
+
+      pingBadge.textContent = 'Ping: ...';
+      colyseusRoom.onMessage('pong', ts => {
+        const ms = Math.max(1, Date.now() - ts);
+        pingBadge.textContent = `Ping: ${ms} ms`;
+      });
+      colyseusRoom.send('ping', Date.now());
+      pingInterval = setInterval(() => {
+        if (colyseusRoom) colyseusRoom.send('ping', Date.now());
+      }, 2000);
 
       cells.fill(0);
       allShapes = [];
       terCtx.clearRect(0, 0, TER_SIZE, TER_SIZE);
       players = [];
+      onlineMyId = null;
 
       colyseusRoom.onMessage('init', data => {
+        onlineMyId = data.myId;
+        pickups = data.pickups || [];
+        rebuildFromServerShapes(data.shapes);
         human = {
           id: data.myId, name, pal: data.pal, isBot: false,
-          x: data.x, y: data.y, homeX: data.x, homeY: data.y, lastHome: { x: data.x, y: data.y },
-          angle: Math.random() * Math.PI * 2, trail: [], alive: true, kills: 0,
-          polys: [], polyDirty: true, boostTimer: 0, wallTouchTime: 0
+          x: data.x, y: data.y, targetX: data.x, targetY: data.y,
+          angle: 0, targetAngle: 0, speed: SPEED,
+          trail: [], alive: true, kills: 0, serverPct: 0
         };
-        fillCircle(data.x, data.y, 85 - STEP * 0.5, data.myId);
-        const baseShape = { ownerId: data.myId, pal: data.pal, type: 'circle', x: data.x, y: data.y, r: 85 };
-        allShapes.push(baseShape);
-        players.push(human);
-        cam.x = human.x; cam.y = human.y;
-
-        for (const s of (data.shapes || [])) {
-          if (s.ownerId === human.id) continue;
-          if (s.type === 'circle') {
-            fillCircle(s.x, s.y, s.r - STEP * 0.5, s.ownerId);
-            allShapes.push(s);
-          } else if (s.type === 'poly' && s.pts) {
-            captureLoop({ id: s.ownerId, pal: s.pal || PALETTE[0], trail: [] }, s.pts, true);
-          }
-        }
-        if (data.pickups) pickups = data.pickups;
-        rebuildTerCanvas();
+        players = [human];
+        cam.x = data.x;
+        cam.y = data.y;
+        updateHUD();
       });
 
-      colyseusRoom.onMessage('pickups', list => { pickups = list || []; });
+      colyseusRoom.onMessage('shape', s => {
+        if (!s || (s.ownerId === onlineMyId && allShapes.some(x => x.ownerId === onlineMyId && x.type === 'circle'))) return;
+        allShapes.push(s);
+        if (s.type === 'circle') fillCircle(s.x, s.y, s.r - STEP * 0.5, s.ownerId);
+        drawShapeOnTer(s);
+      });
 
-      let roundCountdownTimer = null;
+      colyseusRoom.onMessage('capture', ({ ownerId, pal, pts, capturedCells, gained }) => {
+        if (pts && pts.length >= 2) {
+          const polyShape = { ownerId, pal, type: 'poly', pts };
+          allShapes.push(polyShape);
+          drawShapeOnTer(polyShape);
+        }
+        if (capturedCells && capturedCells.length > 0) {
+          for (const idx of capturedCells) cells[idx] = ownerId;
+          const cellShape = { ownerId, pal, type: 'cells', list: capturedCells };
+          allShapes.push(cellShape);
+          drawShapeOnTer(cellShape);
+          if (pts && pts.length >= 2) {
+            drawShapeOnTer({ ownerId, pal, type: 'poly', pts });
+          }
+        }
+        if (ownerId === onlineMyId && gained > 15 && human) {
+          const pctGain = ((gained / Math.max(1, totalValid)) * 100).toFixed(1);
+          addKillFeed(`+${pctGain}% Captured!`, pal.fill);
+        }
+      });
+
+      colyseusRoom.onMessage('tick', ({ players: srvPlayers, pickups: srvPickups, edgeGlows: srvGlows }) => {
+        if (!srvPlayers || qaPaused) return;
+        pickups = srvPickups || [];
+        if (srvGlows) {
+          for (const eg of srvGlows) edgeGlows.push({ angle: eg.angle, color: eg.color, life: 0.25 });
+        }
+
+        const seenIds = new Set();
+        for (const sp of srvPlayers) {
+          seenIds.add(sp.id);
+          let localP = players.find(pl => pl.id === sp.id);
+          if (!localP) {
+            localP = {
+              id: sp.id, name: sp.name, pal: sp.pal, isBot: false,
+              x: sp.x, y: sp.y, targetX: sp.x, targetY: sp.y,
+              angle: sp.angle, targetAngle: sp.angle, speed: sp.speed || SPEED,
+              trail: sp.trail || [], alive: sp.alive, kills: sp.kills, serverPct: sp.pct
+            };
+            players.push(localP);
+            if (sp.id === onlineMyId) human = localP;
+          } else {
+            localP.name = sp.name;
+            localP.pal = sp.pal;
+            localP.targetX = sp.x;
+            localP.targetY = sp.y;
+            localP.targetAngle = sp.angle;
+            localP.speed = sp.speed || SPEED;
+            localP.trail = sp.trail || [];
+            localP.alive = sp.alive;
+            localP.kills = sp.kills;
+            localP.serverPct = sp.pct;
+            if (Math.hypot(localP.x - sp.x, localP.y - sp.y) > 160) {
+              localP.x = sp.x; localP.y = sp.y;
+            }
+          }
+        }
+        players = players.filter(pl => seenIds.has(pl.id));
+      });
+
+      colyseusRoom.onMessage('eliminated', data => {
+        for (let i = 0; i < 24; i++) {
+          const a = Math.random() * Math.PI * 2, sp = 70 + Math.random() * 180;
+          particles.push({ x: data.victimX, y: data.victimY, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, color: data.victimColor, life: 0.75 });
+        }
+        if (data.killerName) {
+          addKillFeed(`⚡ ${data.killerName} eliminated ${data.victimName}`, data.killerColor);
+        }
+        rebuildFromServerShapes(data.shapes);
+        if (data.victimId === onlineMyId && !inMenu) {
+          inMenu = true;
+          goTitle.textContent = 'GAME OVER';
+          goReason.textContent = data.reason || 'You were eliminated!';
+          goPct.textContent = `${data.finalPct}%`;
+          goKills.textContent = data.victimKills || 0;
+          goMenu.classList.remove('hidden');
+        }
+      });
+
+      colyseusRoom.onMessage('playerLeft', ({ shapes }) => {
+        rebuildFromServerShapes(shapes);
+      });
+
       colyseusRoom.onMessage('winner', ({ winnerId, winnerName, kills }) => {
         if (inMenu && gameWon) return;
         inMenu = true;
@@ -789,7 +951,7 @@
         goMenu.classList.add('fullscreen-overlay');
         goCard.classList.add('fullscreen-win');
         winTrophy.classList.remove('hidden');
-        const isMe = human && winnerId === human.id;
+        const isMe = winnerId === onlineMyId;
         goTitle.textContent = isMe ? '100% VICTORY!' : 'MATCH OVER';
         winBadge.textContent = `👑 ${winnerName}`;
         winBadge.classList.remove('hidden');
@@ -797,21 +959,29 @@
           ? `"${WIN_QUOTES[Math.floor(Math.random() * WIN_QUOTES.length)]}"`
           : `${winnerName} conquered the arena!`;
         winQuote.classList.remove('hidden');
-        goPct.textContent = isMe ? '100%' : `${human ? getPct(human).toFixed(1) : '0.0'}%`;
+        goPct.textContent = isMe ? '100%' : `${human ? (human.serverPct || 0).toFixed(1) : '0.0'}%`;
         goKills.textContent = isMe ? kills : (human ? human.kills : 0);
-        let secs = 8;
-        goReason.textContent = `Next round starting in ${secs}s...`;
+        let secs = 10;
+        goReason.textContent = `New game will start in ${secs}...`;
+        roundTimerBanner.textContent = `⏳ New game will start in ${secs}`;
+        roundTimerBanner.classList.remove('hidden');
         clearInterval(roundCountdownTimer);
         roundCountdownTimer = setInterval(() => {
           secs--;
-          if (secs > 0) goReason.textContent = `Next round starting in ${secs}s...`;
-          else clearInterval(roundCountdownTimer);
+          if (secs > 0) {
+            goReason.textContent = `New game will start in ${secs}...`;
+            roundTimerBanner.textContent = `⏳ New game will start in ${secs}`;
+          } else {
+            clearInterval(roundCountdownTimer);
+            roundTimerBanner.classList.add('hidden');
+          }
         }, 1000);
         goMenu.classList.remove('hidden');
       });
 
       colyseusRoom.onMessage('newRound', ({ shapes }) => {
         clearInterval(roundCountdownTimer);
+        roundTimerBanner.classList.add('hidden');
         inMenu = false;
         gameWon = false;
         winFxTimer = 0;
@@ -823,93 +993,8 @@
         winBadge.classList.add('hidden');
         winQuote.classList.add('hidden');
         goMenu.classList.add('hidden');
-
-        cells.fill(0);
-        allShapes = [];
-        pickups = [];
-        for (const s of (shapes || [])) {
-          fillCircle(s.x, s.y, s.r - STEP * 0.5, s.ownerId);
-          allShapes.push(s);
-          const pl = players.find(p => p.id === s.ownerId);
-          if (pl) {
-            pl.x = s.x; pl.y = s.y; pl.targetX = s.x; pl.targetY = s.y;
-            pl.homeX = s.x; pl.homeY = s.y; pl.lastHome = { x: s.x, y: s.y };
-            pl.trail = []; pl.alive = true; pl.kills = 0;
-          }
-        }
-        if (human) { cam.x = human.x; cam.y = human.y; }
-        rebuildTerCanvas();
+        rebuildFromServerShapes(shapes);
         updateHUD();
-      });
-
-      colyseusRoom.onMessage('shape', s => {
-        if (!s || (human && s.ownerId === human.id)) return;
-        if (s.type === 'circle') {
-          fillCircle(s.x, s.y, s.r - STEP * 0.5, s.ownerId);
-          allShapes.push(s);
-          drawShapeOnTer(s);
-        } else if (s.type === 'poly' && s.pts) {
-          const owner = players.find(pl => pl.id === s.ownerId) || { id: s.ownerId, pal: s.pal || PALETTE[0], trail: [] };
-          captureLoop(owner, s.pts, true);
-        }
-      });
-
-      colyseusRoom.onMessage('removeOwner', ({ ownerId }) => {
-        for (let i = 0; i < cells.length; i++) if (cells[i] === ownerId) cells[i] = 0;
-        allShapes = allShapes.filter(s => s.ownerId !== ownerId);
-        players = players.filter(pl => pl.id !== ownerId);
-        rebuildTerCanvas();
-      });
-
-      colyseusRoom.onMessage('killed', ({ victimId, killerId, killerName }) => {
-        const victim = players.find(pl => pl.id === victimId);
-        const killer = players.find(pl => pl.id === killerId);
-        if (victim && victim.alive) {
-          eliminate(victim, killer || null, `${killerName} cut your trail!`, true);
-        }
-      });
-
-      colyseusRoom.onMessage('playerMove', data => {
-        const localP = players.find(pl => pl.id === data.id);
-        if (!localP) return;
-        localP.targetX = data.x;
-        localP.targetY = data.y;
-        localP.targetAngle = data.angle;
-        localP.kills = data.kills || 0;
-        localP.boostTimer = data.boost ? 1.0 : 0;
-        localP.wallTouchTime = data.wallTouchTime || 0;
-        if (Array.isArray(data.trail)) {
-          localP.trail = data.trail;
-        }
-      });
-
-      colyseusRoom.state.players.onAdd((rp, sessionId) => {
-        if (sessionId === colyseusRoom.sessionId) return;
-        let initTrail = [];
-        try { initTrail = JSON.parse(rp.trailJson || '[]'); } catch {}
-        const localP = {
-          id: rp.id, name: rp.name, pal: { fill: rp.fill, dark: rp.dark },
-          isBot: false, isRemote: true,
-          x: rp.x, y: rp.y, targetX: rp.x, targetY: rp.y,
-          homeX: rp.x, homeY: rp.y, lastHome: { x: rp.x, y: rp.y },
-          angle: rp.angle, targetAngle: rp.angle,
-          trail: initTrail, alive: rp.alive, kills: rp.kills,
-          polys: [], polyDirty: true, boostTimer: 0, wallTouchTime: 0, spawnGrace: 1.5
-        };
-        players.push(localP);
-
-        rp.onChange(() => {
-          localP.alive = rp.alive;
-          localP.kills = rp.kills;
-        });
-      });
-
-      colyseusRoom.state.players.onRemove((rp) => {
-        const ownerId = rp.id;
-        for (let i = 0; i < cells.length; i++) if (cells[i] === ownerId) cells[i] = 0;
-        allShapes = allShapes.filter(s => s.ownerId !== ownerId);
-        players = players.filter(pl => pl.id !== ownerId);
-        rebuildTerCanvas();
       });
     }
 
@@ -934,6 +1019,9 @@
       if (isOnline) {
         startOnlineSession();
       } else {
+        clearInterval(pingInterval);
+        roundTimerBanner.classList.add('hidden');
+        pingBadge.textContent = 'Offline';
         if (colyseusRoom) {
           try { colyseusRoom.leave(); } catch {}
           colyseusRoom = null;
@@ -1022,143 +1110,146 @@
       const dt = Math.min(0.05, (now - lastT) / 1000);
       lastT = now;
 
-      if (!isOnline) {
+      if (isOnline) {
+        if (!qaPaused && !gameWon) {
+          for (const p of players) {
+            if (!p.alive) continue;
+            if (p.targetAngle !== undefined) {
+              p.angle += normAngle(p.targetAngle - p.angle) * Math.min(1, dt * 16);
+            }
+            if (p.targetX !== undefined) {
+              p.targetX += Math.cos(p.angle) * (p.speed || SPEED) * dt;
+              p.targetY += Math.sin(p.angle) * (p.speed || SPEED) * dt;
+              p.x += (p.targetX - p.x) * Math.min(1, dt * 14);
+              p.y += (p.targetY - p.y) * Math.min(1, dt * 14);
+            }
+          }
+          if (human && human.alive && colyseusRoom && !inMenu) {
+            netSyncTimer += dt;
+            if (netSyncTimer >= 0.033) {
+              netSyncTimer = 0;
+              let turnDir = 0;
+              if (keys.has('ArrowLeft') || keys.has('KeyA')) turnDir = -1;
+              else if (keys.has('ArrowRight') || keys.has('KeyD')) turnDir = 1;
+              colyseusRoom.send('steer', {
+                turnDir,
+                targetAngle: turnDir === 0 ? dragAngle : null,
+                snap: dragAngle !== null
+              });
+            }
+          }
+        }
+      } else {
         pickupTimer -= dt;
         if (pickupTimer <= 0 && pickups.length < 5) {
           pickupTimer = 6;
           const r = Math.random() * (ARENA_R - 200), a = Math.random() * Math.PI * 2;
           pickups.push({ x: Math.cos(a) * r, y: Math.sin(a) * r });
         }
-      }
 
-      for (const p of players) {
-        if (!p.alive || gameWon || qaPaused) continue;
-        if (p.spawnGrace > 0) p.spawnGrace = Math.max(0, p.spawnGrace - dt);
-        if (p.isRemote) {
-          if (p.targetAngle !== undefined) {
-            p.angle += normAngle(p.targetAngle - p.angle) * Math.min(1, dt * 14);
+        for (const p of players) {
+          if (!p.alive || gameWon || qaPaused) continue;
+          if (p.spawnGrace > 0) p.spawnGrace = Math.max(0, p.spawnGrace - dt);
+          if (p.boostTimer > 0) p.boostTimer -= dt;
+
+          if (p === human) {
+            if (keys.has('ArrowLeft') || keys.has('KeyA')) p.angle -= TURN_SPEED * dt;
+            else if (keys.has('ArrowRight') || keys.has('KeyD')) p.angle += TURN_SPEED * dt;
+            else if (dragAngle !== null) {
+              const diff = normAngle(dragAngle - p.angle);
+              if (Math.abs(diff) > 2.0) {
+                p.angle = dragAngle; // Instant 180° reversal
+              } else {
+                p.angle += Math.max(-TURN_SPEED * dt, Math.min(TURN_SPEED * dt, diff));
+              }
+            }
+          } else {
+            p.aiTimer -= dt;
+            const distC = Math.hypot(p.x, p.y);
+            let targetA = p.aiAngle;
+            if (distC > ARENA_R - 140) targetA = Math.atan2(-p.y, -p.x);
+            else if (p.trail.length > 28) targetA = Math.atan2(p.homeY - p.y, p.homeX - p.x);
+            else if (p.aiTimer <= 0) {
+              p.aiTimer = 0.5 + Math.random() * 0.9;
+              p.aiAngle = p.angle + (Math.random() - 0.5) * 2.2;
+              targetA = p.aiAngle;
+            }
+            const diff = normAngle(targetA - p.angle);
+            p.angle += Math.max(-TURN_SPEED * dt, Math.min(TURN_SPEED * dt, diff));
           }
-          if (p.targetX !== undefined) {
-            // 60 FPS dead-reckoning extrapolation matching remote speed & boundary glow
-            const rWallMult = 1 + Math.min(1.4, (p.wallTouchTime || 0) * 0.55);
-            const rSp = SPEED * (p.boostTimer > 0 ? 1.4 : 1.0) * rWallMult;
-            p.targetX += Math.cos(p.angle) * rSp * dt;
-            p.targetY += Math.sin(p.angle) * rSp * dt;
-            p.x += (p.targetX - p.x) * Math.min(1, dt * 12);
-            p.y += (p.targetY - p.y) * Math.min(1, dt * 12);
-            if (Math.hypot(p.x, p.y) > ARENA_R - CUBE_SIZE / 2 - 4) {
-              edgeGlows.push({ angle: Math.atan2(p.y, p.x), color: p.pal.fill, life: 0.25 });
+
+          const wallMult = 1 + Math.min(1.4, p.wallTouchTime * 0.55);
+          const sp = SPEED * (p.boostTimer > 0 ? 1.4 : 1.0) * wallMult;
+          p.x += Math.cos(p.angle) * sp * dt;
+          p.y += Math.sin(p.angle) * sp * dt;
+
+          // Circular Edge Slide + Tangent Facing + Speed Ramp + Glowing Edge
+          const d = Math.hypot(p.x, p.y);
+          if (d > ARENA_R - CUBE_SIZE / 2) {
+            const ang = Math.atan2(p.y, p.x);
+            p.x = Math.cos(ang) * (ARENA_R - CUBE_SIZE / 2);
+            p.y = Math.sin(ang) * (ARENA_R - CUBE_SIZE / 2);
+
+            const t1 = normAngle(ang + Math.PI / 2);
+            const t2 = normAngle(ang - Math.PI / 2);
+            const tangent = Math.abs(normAngle(t1 - p.angle)) < Math.abs(normAngle(t2 - p.angle)) ? t1 : t2;
+            const tDiff = normAngle(tangent - p.angle);
+            p.angle += tDiff * Math.min(1, dt * 14);
+
+            p.wallTouchTime += dt;
+            edgeGlows.push({ angle: ang, color: p.pal.fill, life: 0.35 });
+          } else {
+            p.wallTouchTime = Math.max(0, p.wallTouchTime - dt * 2.5);
+          }
+
+          // Pickups
+          for (let i = pickups.length - 1; i >= 0; i--) {
+            if (Math.hypot(p.x - pickups[i].x, p.y - pickups[i].y) < 28) {
+              p.boostTimer = 5.0;
+              pickups.splice(i, 1);
             }
           }
-          // Keep remote player's lastHome updated when inside their territory
+
           if (getOwner(p.x, p.y) === p.id) {
+            p.homeX = p.x; p.homeY = p.y;
+            if (p.trail.length > 0) captureLoop(p);
+            else p.trail = [];
             p.lastHome = { x: p.x, y: p.y };
-          }
-          continue;
-        }
-        if (p.boostTimer > 0) p.boostTimer -= dt;
-
-        if (p === human) {
-          if (keys.has('ArrowLeft') || keys.has('KeyA')) p.angle -= TURN_SPEED * dt;
-          else if (keys.has('ArrowRight') || keys.has('KeyD')) p.angle += TURN_SPEED * dt;
-          else if (dragAngle !== null) {
-            const diff = normAngle(dragAngle - p.angle);
-            if (Math.abs(diff) > 2.0) {
-              p.angle = dragAngle; // Instant 180° reversal
-            } else {
-              p.angle += Math.max(-TURN_SPEED * dt, Math.min(TURN_SPEED * dt, diff));
+          } else {
+            const last = p.trail[p.trail.length - 1];
+            if (!last || Math.hypot(p.x - last.x, p.y - last.y) > 10) {
+              p.trail.push({ x: p.x, y: p.y });
             }
           }
-        } else {
-          p.aiTimer -= dt;
-          const distC = Math.hypot(p.x, p.y);
-          let targetA = p.aiAngle;
-          if (distC > ARENA_R - 140) targetA = Math.atan2(-p.y, -p.x);
-          else if (p.trail.length > 28) targetA = Math.atan2(p.homeY - p.y, p.homeX - p.x);
-          else if (p.aiTimer <= 0) {
-            p.aiTimer = 0.5 + Math.random() * 0.9;
-            p.aiAngle = p.angle + (Math.random() - 0.5) * 2.2;
-            targetA = p.aiAngle;
+
+          if (p.polyDirty) {
+            p.polys = extractPolygons(p.id);
+            p.polyDirty = false;
           }
-          const diff = normAngle(targetA - p.angle);
-          p.angle += Math.max(-TURN_SPEED * dt, Math.min(TURN_SPEED * dt, diff));
         }
 
-        const wallMult = 1 + Math.min(1.4, p.wallTouchTime * 0.55);
-        const sp = SPEED * (p.boostTimer > 0 ? 1.4 : 1.0) * wallMult;
-        p.x += Math.cos(p.angle) * sp * dt;
-        p.y += Math.sin(p.angle) * sp * dt;
-
-        // Circular Edge Slide + Tangent Facing + Speed Ramp + Glowing Edge
-        const d = Math.hypot(p.x, p.y);
-        if (d > ARENA_R - CUBE_SIZE / 2) {
-          const ang = Math.atan2(p.y, p.x);
-          p.x = Math.cos(ang) * (ARENA_R - CUBE_SIZE / 2);
-          p.y = Math.sin(ang) * (ARENA_R - CUBE_SIZE / 2);
-
-          // Face the tangent direction of movement along the boundary
-          const t1 = normAngle(ang + Math.PI / 2);
-          const t2 = normAngle(ang - Math.PI / 2);
-          const tangent = Math.abs(normAngle(t1 - p.angle)) < Math.abs(normAngle(t2 - p.angle)) ? t1 : t2;
-          const tDiff = normAngle(tangent - p.angle);
-          p.angle += tDiff * Math.min(1, dt * 14);
-
-          p.wallTouchTime += dt;
-          edgeGlows.push({ angle: ang, color: p.pal.fill, life: 0.35 });
-        } else {
-          p.wallTouchTime = Math.max(0, p.wallTouchTime - dt * 2.5);
-        }
-
-        // Pickups
-        for (let i = pickups.length - 1; i >= 0; i--) {
-          if (Math.hypot(p.x - pickups[i].x, p.y - pickups[i].y) < 28) {
-            p.boostTimer = 5.0;
-            if (isOnline && p === human && colyseusRoom && pickups[i].id) {
-              colyseusRoom.send('pickup', { id: pickups[i].id });
+        // Offline Trail cutting (segment-to-point distance, self-trail is safe)
+        const distToSegSq = (px, py, ax, ay, bx, by) => {
+          const dx = bx - ax, dy = by - ay, lenSq = dx * dx + dy * dy;
+          if (lenSq === 0) return (px - ax) ** 2 + (py - ay) ** 2;
+          const t = Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / lenSq));
+          return (px - (ax + t * dx)) ** 2 + (py - (ay + t * dy)) ** 2;
+        };
+        for (const a of players) {
+          if (!a.alive || (a.spawnGrace && a.spawnGrace > 0)) continue;
+          for (const b of players) {
+            if (!b.alive || a === b || b.trail.length === 0 || (b.spawnGrace && b.spawnGrace > 0)) continue;
+            let hit = false;
+            for (let i = 0; i < b.trail.length - 1; i++) {
+              if (distToSegSq(a.x, a.y, b.trail[i].x, b.trail[i].y, b.trail[i + 1].x, b.trail[i + 1].y) < 16 * 16) {
+                hit = true; break;
+              }
             }
-            pickups.splice(i, 1);
-          }
-        }
-
-        if (getOwner(p.x, p.y) === p.id) {
-          p.homeX = p.x; p.homeY = p.y;
-          if (p.trail.length > 0) captureLoop(p);
-          else p.trail = [];
-          p.lastHome = { x: p.x, y: p.y };
-        } else {
-          const last = p.trail[p.trail.length - 1];
-          if (!last || Math.hypot(p.x - last.x, p.y - last.y) > 10) {
-            p.trail.push({ x: p.x, y: p.y });
-          }
-        }
-
-        if (p.polyDirty) {
-          p.polys = extractPolygons(p.id);
-          p.polyDirty = false;
-        }
-      }
-
-      // Trail cutting (segment-to-point distance, self-trail is safe)
-      const distToSegSq = (px, py, ax, ay, bx, by) => {
-        const dx = bx - ax, dy = by - ay, lenSq = dx * dx + dy * dy;
-        if (lenSq === 0) return (px - ax) ** 2 + (py - ay) ** 2;
-        const t = Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / lenSq));
-        return (px - (ax + t * dx)) ** 2 + (py - (ay + t * dy)) ** 2;
-      };
-      for (const a of players) {
-        if (!a.alive || (a.spawnGrace && a.spawnGrace > 0)) continue;
-        for (const b of players) {
-          if (!b.alive || a === b || b.trail.length === 0 || (b.spawnGrace && b.spawnGrace > 0)) continue;
-          let hit = false;
-          for (let i = 0; i < b.trail.length - 1; i++) {
-            if (distToSegSq(a.x, a.y, b.trail[i].x, b.trail[i].y, b.trail[i + 1].x, b.trail[i + 1].y) < 16 * 16) {
-              hit = true; break;
+            if (!hit && distToSegSq(a.x, a.y, b.trail[b.trail.length - 1].x, b.trail[b.trail.length - 1].y, b.x, b.y) < 16 * 16) {
+              hit = true;
             }
+            if (hit) eliminate(b, a, `${a.name} cut your trail!`);
           }
-          if (!hit && distToSegSq(a.x, a.y, b.trail[b.trail.length - 1].x, b.trail[b.trail.length - 1].y, b.x, b.y) < 16 * 16) {
-            hit = true;
-          }
-          if (hit) eliminate(b, a, `${a.name} cut your trail!`);
         }
       }
 
@@ -1168,24 +1259,6 @@
       } else {
         cam.x += (0 - cam.x) * 0.02;
         cam.y += (0 - cam.y) * 0.02;
-      }
-
-      if (isOnline && human && colyseusRoom && !inMenu) {
-        netSyncTimer += dt;
-        if (netSyncTimer >= 0.033) {
-          netSyncTimer = 0;
-          const compactTrail = human.trail.slice(-80).map(pt => ({ x: Math.round(pt.x), y: Math.round(pt.y) }));
-          colyseusRoom.send('move', {
-            x: Math.round(human.x),
-            y: Math.round(human.y),
-            angle: Number(human.angle.toFixed(2)),
-            kills: human.kills,
-            boost: human.boostTimer > 0,
-            wallTouchTime: Number(human.wallTouchTime.toFixed(2)),
-            trail: compactTrail,
-            trailJson: JSON.stringify(compactTrail)
-          });
-        }
       }
 
       hudTimer += dt;
@@ -1227,36 +1300,35 @@
     }
 
     function updateHUD() {
-      const sorted = players.filter(p => p.alive).map(p => ({ p, pct: getPct(p) })).sort((a, b) => b.pct - a.pct);
+      const sorted = players.filter(p => p.alive).map(p => ({
+        p,
+        pct: (isOnline && typeof p.serverPct === 'number') ? p.serverPct : getPct(p)
+      })).sort((a, b) => b.pct - a.pct);
       const esc = s => s.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
       lbList.innerHTML = sorted.slice(0, 5).map(({ p, pct }, idx) =>
         `<li class="lb-row"><span class="lb-name"><span class="lb-dot" style="background:${p.pal.fill}"></span>${idx === 0 ? '👑 ' : ''}${esc(p.name)}</span><span>${pct.toFixed(1)}%</span></li>`
       ).join('');
 
       if (human) {
-        const myPct = getPct(human);
+        const myPct = (isOnline && typeof human.serverPct === 'number') ? human.serverPct : getPct(human);
         progBar.style.width = `${Math.min(100, myPct)}%`;
         progText.textContent = `${myPct.toFixed(1)}%`;
-        if (myPct >= 98.5 && !inMenu) {
-          if (isOnline && colyseusRoom) {
-            colyseusRoom.send('win');
-          } else {
-            inMenu = true;
-            gameWon = true;
-            launchWinConfetti();
-            goMenu.classList.add('fullscreen-overlay');
-            goCard.classList.add('fullscreen-win');
-            winTrophy.classList.remove('hidden');
-            goTitle.textContent = '100% VICTORY!';
-            winBadge.textContent = `👑 ${human.name}`;
-            winBadge.classList.remove('hidden');
-            winQuote.textContent = `"${WIN_QUOTES[Math.floor(Math.random() * WIN_QUOTES.length)]}"`;
-            winQuote.classList.remove('hidden');
-            goReason.textContent = 'You conquered the entire arena!';
-            goPct.textContent = '100%';
-            goKills.textContent = human.kills;
-            goMenu.classList.remove('hidden');
-          }
+        if (!isOnline && myPct >= 98.5 && !inMenu) {
+          inMenu = true;
+          gameWon = true;
+          launchWinConfetti();
+          goMenu.classList.add('fullscreen-overlay');
+          goCard.classList.add('fullscreen-win');
+          winTrophy.classList.remove('hidden');
+          goTitle.textContent = '100% VICTORY!';
+          winBadge.textContent = `👑 ${human.name}`;
+          winBadge.classList.remove('hidden');
+          winQuote.textContent = `"${WIN_QUOTES[Math.floor(Math.random() * WIN_QUOTES.length)]}"`;
+          winQuote.classList.remove('hidden');
+          goReason.textContent = 'You conquered the entire arena!';
+          goPct.textContent = '100%';
+          goKills.textContent = human.kills;
+          goMenu.classList.remove('hidden');
         }
       }
 
@@ -1284,7 +1356,7 @@
       for (const p of players) {
         if (!p.alive) continue;
         // Show active trail on minimap
-        if (p.trail && p.trail.length >= 2) {
+        if (p.trail && p.trail.length >= 1) {
           mmCtx.strokeStyle = p.pal.fill;
           mmCtx.lineWidth = 1.5;
           mmCtx.beginPath();
@@ -1367,7 +1439,7 @@
 
       // Smooth Vector Trails
       for (const p of players) {
-        if (!p.alive || p.trail.length < 2) continue;
+        if (!p.alive || !p.trail || p.trail.length < 1) continue;
         ctx.save();
         ctx.strokeStyle = p.pal.fill;
         ctx.globalAlpha = 0.45;
@@ -1398,7 +1470,7 @@
       let leader = null, bestPct = -1;
       for (const p of players) {
         if (!p.alive) continue;
-        const pct = getPct(p);
+        const pct = (isOnline && typeof p.serverPct === 'number') ? p.serverPct : getPct(p);
         if (pct > bestPct) { bestPct = pct; leader = p; }
       }
 
