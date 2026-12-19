@@ -72,6 +72,14 @@ class ChakraRoom extends Room {
       p.angle = data.angle;
       p.kills = data.kills || 0;
       p.trailJson = data.trailJson || '[]';
+      this.broadcast('playerMove', {
+        id: p.id,
+        x: p.x,
+        y: p.y,
+        angle: p.angle,
+        kills: p.kills,
+        trail: Array.isArray(data.trail) ? data.trail : []
+      }, { except: client });
     });
 
     this.onMessage('shape', (client, shape) => {

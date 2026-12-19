@@ -247,8 +247,8 @@
     </div>
   </div>
 
-  <script src="https://unpkg.com/colyseus.js@^0.15.0/dist/colyseus.js"></script>
-  <script>
+  <script type="module">
+    import { Client as ColyseusClient } from 'https://esm.sh/colyseus.js@0.15.20';
     const ARENA_R = 1600;
     const GRID_N = 200;
     const STEP = (ARENA_R * 2) / GRID_N;
@@ -725,7 +725,7 @@
       const RENDER_WS_URL = 'wss://chakra-io-server.onrender.com';
       const isLocal = location.hostname === 'localhost' || location.hostname === '127.0.0.1';
       const wsUrl = isLocal ? `${wsProto}://${location.host}` : RENDER_WS_URL;
-      const client = new Colyseus.Client(wsUrl);
+      const client = new ColyseusClient(wsUrl);
       colyseusRoom = await client.joinOrCreate('chakra', { name, preferredColor: selectedPal.fill });
 
       cells.fill(0);
@@ -839,72 +839,7 @@
         for (let i = 0; i < cells.length; i++) if (cells[i] === ownerId) cells[i] = 0;
         allShapes = allShapes.filter(s => s.ownerId !== ownerId);
         players = players.filter(pl => pl.id !== ownerId);
-        if (data.pickups) pickups = data.pickups;
         rebuildTerCanvas();
-      });
-
-      colyseusRoom.onMessage('pickups', list => { pickups = list || []; });
-
-      let roundCountdownTimer = null;
-      colyseusRoom.onMessage('winner', ({ winnerId, winnerName, kills }) => {
-        if (inMenu && gameWon) return;
-        inMenu = true;
-        gameWon = true;
-        launchWinConfetti();
-        goMenu.classList.add('fullscreen-overlay');
-        goCard.classList.add('fullscreen-win');
-        winTrophy.classList.remove('hidden');
-        const isMe = human && winnerId === human.id;
-        goTitle.textContent = isMe ? '100% VICTORY!' : 'MATCH OVER';
-        winBadge.textContent = `👑 ${winnerName}`;
-        winBadge.classList.remove('hidden');
-        winQuote.textContent = isMe
-          ? `"${WIN_QUOTES[Math.floor(Math.random() * WIN_QUOTES.length)]}"`
-          : `${winnerName} conquered the arena!`;
-        winQuote.classList.remove('hidden');
-        goPct.textContent = isMe ? '100%' : `${human ? getPct(human).toFixed(1) : '0.0'}%`;
-        goKills.textContent = isMe ? kills : (human ? human.kills : 0);
-        let secs = 8;
-        goReason.textContent = `Next round starting in ${secs}s...`;
-        clearInterval(roundCountdownTimer);
-        roundCountdownTimer = setInterval(() => {
-          secs--;
-          if (secs > 0) goReason.textContent = `Next round starting in ${secs}s...`;
-          else clearInterval(roundCountdownTimer);
-        }, 1000);
-        goMenu.classList.remove('hidden');
-      });
-
-      colyseusRoom.onMessage('newRound', ({ shapes }) => {
-        clearInterval(roundCountdownTimer);
-        inMenu = false;
-        gameWon = false;
-        winFxTimer = 0;
-        winFxParticles = [];
-        winFxCanvas.classList.add('hidden');
-        goMenu.classList.remove('fullscreen-overlay');
-        goCard.classList.remove('fullscreen-win');
-        winTrophy.classList.add('hidden');
-        winBadge.classList.add('hidden');
-        winQuote.classList.add('hidden');
-        goMenu.classList.add('hidden');
-
-        cells.fill(0);
-        allShapes = [];
-        pickups = [];
-        for (const s of (shapes || [])) {
-          fillCircle(s.x, s.y, s.r - STEP * 0.5, s.ownerId);
-          allShapes.push(s);
-          const pl = players.find(p => p.id === s.ownerId);
-          if (pl) {
-            pl.x = s.x; pl.y = s.y; pl.targetX = s.x; pl.targetY = s.y;
-            pl.homeX = s.x; pl.homeY = s.y; pl.lastHome = { x: s.x, y: s.y };
-            pl.trail = []; pl.alive = true; pl.kills = 0;
-          }
-        }
-        if (human) { cam.x = human.x; cam.y = human.y; }
-        rebuildTerCanvas();
-        updateHUD();
       });
 
       colyseusRoom.onMessage('killed', ({ victimId, killerId, killerName }) => {
@@ -915,25 +850,36 @@
         }
       });
 
+      colyseusRoom.onMessage('playerMove', data => {
+        const localP = players.find(pl => pl.id === data.id);
+        if (!localP) return;
+        localP.targetX = data.x;
+        localP.targetY = data.y;
+        localP.targetAngle = data.angle;
+        localP.kills = data.kills || 0;
+        if (Array.isArray(data.trail)) {
+          localP.trail = data.trail;
+        }
+      });
+
       colyseusRoom.state.players.onAdd((rp, sessionId) => {
         if (sessionId === colyseusRoom.sessionId) return;
+        let initTrail = [];
+        try { initTrail = JSON.parse(rp.trailJson || '[]'); } catch {}
         const localP = {
           id: rp.id, name: rp.name, pal: { fill: rp.fill, dark: rp.dark },
           isBot: false, isRemote: true,
           x: rp.x, y: rp.y, targetX: rp.x, targetY: rp.y,
           homeX: rp.x, homeY: rp.y, lastHome: { x: rp.x, y: rp.y },
           angle: rp.angle, targetAngle: rp.angle,
-          trail: [], alive: rp.alive, kills: rp.kills,
+          trail: initTrail, alive: rp.alive, kills: rp.kills,
           polys: [], polyDirty: true, boostTimer: 0, wallTouchTime: 0
         };
         players.push(localP);
 
         rp.onChange(() => {
-          localP.targetX = rp.x;
-          localP.targetY = rp.y;
-          localP.targetAngle = rp.angle;
+          localP.alive = rp.alive;
           localP.kills = rp.kills;
-          try { localP.trail = JSON.parse(rp.trailJson || '[]'); } catch { localP.trail = []; }
         });
       });
 
@@ -942,72 +888,7 @@
         for (let i = 0; i < cells.length; i++) if (cells[i] === ownerId) cells[i] = 0;
         allShapes = allShapes.filter(s => s.ownerId !== ownerId);
         players = players.filter(pl => pl.id !== ownerId);
-        if (data.pickups) pickups = data.pickups;
         rebuildTerCanvas();
-      });
-
-      colyseusRoom.onMessage('pickups', list => { pickups = list || []; });
-
-      let roundCountdownTimer = null;
-      colyseusRoom.onMessage('winner', ({ winnerId, winnerName, kills }) => {
-        if (inMenu && gameWon) return;
-        inMenu = true;
-        gameWon = true;
-        launchWinConfetti();
-        goMenu.classList.add('fullscreen-overlay');
-        goCard.classList.add('fullscreen-win');
-        winTrophy.classList.remove('hidden');
-        const isMe = human && winnerId === human.id;
-        goTitle.textContent = isMe ? '100% VICTORY!' : 'MATCH OVER';
-        winBadge.textContent = `👑 ${winnerName}`;
-        winBadge.classList.remove('hidden');
-        winQuote.textContent = isMe
-          ? `"${WIN_QUOTES[Math.floor(Math.random() * WIN_QUOTES.length)]}"`
-          : `${winnerName} conquered the arena!`;
-        winQuote.classList.remove('hidden');
-        goPct.textContent = isMe ? '100%' : `${human ? getPct(human).toFixed(1) : '0.0'}%`;
-        goKills.textContent = isMe ? kills : (human ? human.kills : 0);
-        let secs = 8;
-        goReason.textContent = `Next round starting in ${secs}s...`;
-        clearInterval(roundCountdownTimer);
-        roundCountdownTimer = setInterval(() => {
-          secs--;
-          if (secs > 0) goReason.textContent = `Next round starting in ${secs}s...`;
-          else clearInterval(roundCountdownTimer);
-        }, 1000);
-        goMenu.classList.remove('hidden');
-      });
-
-      colyseusRoom.onMessage('newRound', ({ shapes }) => {
-        clearInterval(roundCountdownTimer);
-        inMenu = false;
-        gameWon = false;
-        winFxTimer = 0;
-        winFxParticles = [];
-        winFxCanvas.classList.add('hidden');
-        goMenu.classList.remove('fullscreen-overlay');
-        goCard.classList.remove('fullscreen-win');
-        winTrophy.classList.add('hidden');
-        winBadge.classList.add('hidden');
-        winQuote.classList.add('hidden');
-        goMenu.classList.add('hidden');
-
-        cells.fill(0);
-        allShapes = [];
-        pickups = [];
-        for (const s of (shapes || [])) {
-          fillCircle(s.x, s.y, s.r - STEP * 0.5, s.ownerId);
-          allShapes.push(s);
-          const pl = players.find(p => p.id === s.ownerId);
-          if (pl) {
-            pl.x = s.x; pl.y = s.y; pl.targetX = s.x; pl.targetY = s.y;
-            pl.homeX = s.x; pl.homeY = s.y; pl.lastHome = { x: s.x, y: s.y };
-            pl.trail = []; pl.alive = true; pl.kills = 0;
-          }
-        }
-        if (human) { cam.x = human.x; cam.y = human.y; }
-        rebuildTerCanvas();
-        updateHUD();
       });
     }
 
@@ -1265,12 +1146,14 @@
         netSyncTimer += dt;
         if (netSyncTimer >= 0.033) {
           netSyncTimer = 0;
+          const compactTrail = human.trail.slice(-80).map(pt => ({ x: Math.round(pt.x), y: Math.round(pt.y) }));
           colyseusRoom.send('move', {
             x: Math.round(human.x),
             y: Math.round(human.y),
             angle: Number(human.angle.toFixed(2)),
             kills: human.kills,
-            trailJson: JSON.stringify(human.trail.slice(-45).map(pt => ({ x: Math.round(pt.x), y: Math.round(pt.y) })))
+            trail: compactTrail,
+            trailJson: JSON.stringify(compactTrail)
           });
         }
       }
