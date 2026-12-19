@@ -160,10 +160,26 @@ class ChakraRoom extends Room {
       pal = { fill: `hsl(${hue}, 82%, 56%)`, dark: `hsl(${hue}, 82%, 38%)` };
     }
 
-    const r = Math.sqrt(Math.random()) * (ARENA_R - 250);
-    const a = Math.random() * Math.PI * 2;
-    const x = Math.round(Math.cos(a) * r);
-    const y = Math.round(Math.sin(a) * r);
+    let x = 0, y = 0;
+    for (let attempt = 0; attempt < 50; attempt++) {
+      const r = Math.sqrt(Math.random()) * (ARENA_R - 250);
+      const a = Math.random() * Math.PI * 2;
+      const cx = Math.round(Math.cos(a) * r);
+      const cy = Math.round(Math.sin(a) * r);
+      let clear = true;
+      for (const pl of this.state.players.values()) {
+        if (Math.hypot(cx - pl.x, cy - pl.y) < 180) { clear = false; break; }
+        try {
+          const tr = JSON.parse(pl.trailJson || '[]');
+          for (const pt of tr) {
+            if (Math.hypot(cx - pt.x, cy - pt.y) < 140) { clear = false; break; }
+          }
+        } catch {}
+        if (!clear) break;
+      }
+      if (clear) { x = cx; y = cy; break; }
+      x = cx; y = cy;
+    }
 
     const p = new PlayerState();
     p.id = this.nextPlayerId++;

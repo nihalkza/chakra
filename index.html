@@ -894,7 +894,7 @@
           homeX: rp.x, homeY: rp.y, lastHome: { x: rp.x, y: rp.y },
           angle: rp.angle, targetAngle: rp.angle,
           trail: initTrail, alive: rp.alive, kills: rp.kills,
-          polys: [], polyDirty: true, boostTimer: 0, wallTouchTime: 0
+          polys: [], polyDirty: true, boostTimer: 0, wallTouchTime: 0, spawnGrace: 1.5
         };
         players.push(localP);
 
@@ -1033,6 +1033,7 @@
 
       for (const p of players) {
         if (!p.alive || gameWon || qaPaused) continue;
+        if (p.spawnGrace > 0) p.spawnGrace = Math.max(0, p.spawnGrace - dt);
         if (p.isRemote) {
           if (p.targetAngle !== undefined) {
             p.angle += normAngle(p.targetAngle - p.angle) * Math.min(1, dt * 14);
@@ -1145,9 +1146,9 @@
         return (px - (ax + t * dx)) ** 2 + (py - (ay + t * dy)) ** 2;
       };
       for (const a of players) {
-        if (!a.alive) continue;
+        if (!a.alive || (a.spawnGrace && a.spawnGrace > 0)) continue;
         for (const b of players) {
-          if (!b.alive || a === b || b.trail.length === 0) continue;
+          if (!b.alive || a === b || b.trail.length === 0 || (b.spawnGrace && b.spawnGrace > 0)) continue;
           let hit = false;
           for (let i = 0; i < b.trail.length - 1; i++) {
             if (distToSegSq(a.x, a.y, b.trail[i].x, b.trail[i].y, b.trail[i + 1].x, b.trail[i + 1].y) < 16 * 16) {
