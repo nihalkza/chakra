@@ -706,8 +706,9 @@
 
       const name = (nameInput.value || 'Player').trim().slice(0, 14);
       const wsProto = location.protocol === 'https:' ? 'wss' : 'ws';
-      const RENDER_WS_URL = ''; // Paste your Render URL e.g. 'wss://chakra-io-server.onrender.com'
-      const wsUrl = RENDER_WS_URL || `${wsProto}://${location.host}`;
+      const RENDER_WS_URL = 'wss://chakra-io-server.onrender.com';
+      const isLocal = location.hostname === 'localhost' || location.hostname === '127.0.0.1';
+      const wsUrl = isLocal ? `${wsProto}://${location.host}` : RENDER_WS_URL;
       const client = new Colyseus.Client(wsUrl);
       colyseusRoom = await client.joinOrCreate('chakra', { name, preferredColor: selectedPal.fill });
 
